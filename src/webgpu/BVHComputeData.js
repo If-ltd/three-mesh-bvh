@@ -18,7 +18,7 @@ import { getSampleTrianglePointFn } from './shapecastFns/getSampleTrianglePointF
 import { getClosestPointToPointFn } from './shapecastFns/getClosestPointToPointFn.js';
 import { SAH } from '../core/Constants.js';
 import { ClusteredBVH } from './ClusteredBVH.js';
-import { BVH_STACK_DEPTH } from './tsl/constants.js';
+import { MAX_BVH_STACK_DEPTH } from './tsl/constants.js';
 
 // TODO: add ability to easily update a single matrix / scene rearrangement (partial update)
 // TODO: add material support w/ function to easily update material
@@ -124,6 +124,7 @@ export class BVHComputeData {
 
 		this.autogenerateBvh = autogenerateBvh;
 		this.attributes = attributes;
+		this.studioBvh = options.studioBvh;
 		this.objects = objects;
 		this.bvh = null;
 
@@ -201,6 +202,7 @@ export class BVHComputeData {
 	 * @param {Function|null} [options.transformShapeFn] - function node that transforms the shape into object local space.
 	 * @param {Function|null} [options.transformResultFn] - function node that transforms a hit result back to world space.
 	 * @param {Function|null} [options.resetShapeFn] - function node called after each BLAS traversal to reset any per-object state set by `transformShapeFn`.
+	 * @param {boolean} [options.terminateOnHit=false] - Stop at the first accepted leaf hit, after transforming its result and resetting per-object state. Use for occlusion, not nearest-hit queries.
 	 * @returns {Function} TSL function node for the traversal.
 	 */
 	getShapecastFn( options ) {
@@ -215,6 +217,8 @@ export class BVHComputeData {
 	 * scene topology changes (objects added/removed, geometry modified).
 	 */
 	update() {
+
+		if ( this.studioBvh ) this.studioBvh.beginPacking();
 
 		// TODO
 		// - check if the total object geometries have changed somehow. We should sort the objects to
@@ -245,6 +249,7 @@ export class BVHComputeData {
 		} );
 
 		this.bvh = new ClusteredBVH( root, {
+			studioBvh: this.studioBvh,
 			strategy: SAH,
 			getBVH: ( object, instance ) => this.getBVH( object, instance, _range ),
 			primitiveLimit: total < 3 ? Infinity : 64,
@@ -325,12 +330,12 @@ export class BVHComputeData {
 			let subtree = subtreeMap.get( subtreeKey );
 			if ( subtree === undefined ) {
 
-				const size = getSubtreeNodeCount( primBvh._roots[ root ], node );
+				const size = ( this.studioBvh ? this.studioBvh.getSubtreeNodeCount( primBvh._roots[ root ], node ) : getSubtreeNodeCount( primBvh._roots[ root ], node ) );
 				subtree = { data, root, node, size, base: 0 };
 				subtreeMap.set( subtreeKey, subtree );
 				subtreeInfo.push( subtree );
 				bvhNodesBufferLength += size * BYTES_PER_NODE;
-				maxSubtreeDepth = Math.max( maxSubtreeDepth, getMaxNodeDepth( primBvh._roots[ root ], node ) );
+				maxSubtreeDepth = Math.max( maxSubtreeDepth, ( this.studioBvh ? this.studioBvh.getMaxNodeDepth( primBvh._roots[ root ], node ) : getMaxNodeDepth( primBvh._roots[ root ], node ) ) );
 
 			}
 
@@ -344,9 +349,9 @@ export class BVHComputeData {
 
 		// Get the max depth of the tlas traversal and infer the needed depth for the compute stack. Subtract one since
 		// the TLAS leaf pushes one node instead of two.
-		const tlasDepth = getMaxNodeDepth( bvh._roots[ 0 ] );
+		const tlasDepth = ( this.studioBvh ? this.studioBvh.getMaxNodeDepth( bvh._roots[ 0 ] ) : getMaxNodeDepth( bvh._roots[ 0 ] ) );
 		const maxTraversalDepth = tlasDepth + maxSubtreeDepth - 1;
-		if ( maxTraversalDepth > BVH_STACK_DEPTH.value ) {
+		if ( maxTraversalDepth > MAX_BVH_STACK_DEPTH ) {
 
 			throw new Error( 'BVHComputeData: BVH depth overruns the compute stack depth.' );
 
@@ -385,7 +390,7 @@ export class BVHComputeData {
 
 			}
 
-			appendIndexData( info.bvh, info.range, attributesOffset, indexOffset, indexBuffer );
+			( this.studioBvh ? this.studioBvh.appendIndexData.bind( this.studioBvh ) : appendIndexData )( info.bvh, info.range, attributesOffset, indexOffset, indexBuffer );
 			appendGeometryData( info.bvh, info.range, attributesOffset, attributesBuffer, attributeStruct, this );
 
 			indexOffset += info.range.count;
@@ -399,14 +404,14 @@ export class BVHComputeData {
 		subtreeInfo.forEach( subtree => {
 
 			subtree.base = nodeWriteOffset;
-			appendBVHSubtree( subtree.data.bvh._roots[ subtree.root ], subtree.node, subtree.size, subtree.data.geometryOffset, nodeWriteOffset, bvhNodesBuffer );
+			( this.studioBvh ? this.studioBvh.appendBVHSubtree.bind( this.studioBvh ) : appendBVHSubtree )( subtree.data.bvh._roots[ subtree.root ], subtree.node, subtree.size, subtree.data.geometryOffset, nodeWriteOffset, bvhNodesBuffer );
 			nodeWriteOffset += subtree.size;
 
 		} );
 
 		// resolve each TLAS leaf's node offset now that the subtree bases are known, then pack the TLAS
 		primitiveInfo.forEach( info => info.nodeOffset = info.subtree.base );
-		appendBVHData( bvh, primitiveInfo, 0, bvhNodesBuffer );
+		( this.studioBvh ? this.studioBvh.appendBVHData.bind( this.studioBvh ) : appendBVHData )( bvh, primitiveInfo, 0, bvhNodesBuffer );
 
 		//
 
@@ -461,7 +466,7 @@ export class BVHComputeData {
 		// the TLAS occupies the head of the node buffer - rewrite just those nodes' bounds. A null
 		// "primitiveInfo" leaves the leaf encodings, and the cluster subtrees that follow them, in place.
 		const nodesAttribute = storage.nodes.proxyNode.value;
-		appendBVHData( bvh, null, 0, nodesAttribute.array.buffer );
+		( this.studioBvh ? this.studioBvh.appendBVHData.bind( this.studioBvh ) : appendBVHData )( bvh, null, 0, nodesAttribute.array.buffer );
 		nodesAttribute.needsUpdate = true;
 
 		const transformsAttribute = storage.transforms.proxyNode.value;
@@ -552,7 +557,7 @@ export class BVHComputeData {
 			if ( bvh === null && autogenerateBvh ) {
 
 				const id = object.uuid;
-				bvh = _bvhCache.get( id ) || new SkinnedMeshBVH( object );
+				bvh = _bvhCache.get( id ) || new SkinnedMeshBVH( object, { studioBvh: this.studioBvh } );
 				_bvhCache.set( id, bvh );
 
 			}
@@ -567,7 +572,7 @@ export class BVHComputeData {
 			if ( bvh === null && autogenerateBvh ) {
 
 				const id = `batched_${ object.geometry.uuid }_${ range.start }_${ range.count }`;
-				bvh = _bvhCache.get( id ) || new MeshBVH( object.geometry, { range: { ...rangeTarget } } );
+				bvh = _bvhCache.get( id ) || new MeshBVH( object.geometry, { range: { ...rangeTarget }, studioBvh: this.studioBvh } );
 				_bvhCache.set( id, bvh );
 
 			}
@@ -582,7 +587,7 @@ export class BVHComputeData {
 			if ( bvh === null && autogenerateBvh ) {
 
 				const id = geometry.uuid;
-				bvh = _bvhCache.get( id ) || new MeshBVH( geometry );
+				bvh = _bvhCache.get( id ) || new MeshBVH( geometry, { studioBvh: this.studioBvh } );
 				_bvhCache.set( id, bvh );
 
 			}

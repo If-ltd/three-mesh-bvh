@@ -1,3 +1,4 @@
+import { pipelineWgslTagFn } from '../nodes/WGSLTagFnNode.js';
 /** @import { BVHComputeData } from '../BVHComputeData.js' */
 import { float } from 'three/tsl';
 import { wgslTagFn } from '../nodes/WGSLTagFnNode.js';
@@ -24,14 +25,14 @@ export function getRaycastFirstHitFn( bvhData ) {
 		shapeStruct: rayStruct,
 		resultStruct: rayIntersectionResultStruct,
 
-		boundsOrderFn: wgslTagFn/* wgsl */`
+		boundsOrderFn: pipelineWgslTagFn(21)`
 			fn getBoundsOrder( ray: ${ rayStruct }, splitAxis: u32, node: ${ bvhNodeStruct } ) -> bool {
 
 				return ray.direction[ splitAxis ] >= 0.0;
 
 			}
 		`,
-		intersectsBoundsFn: wgslTagFn/* wgsl */`
+		intersectsBoundsFn: pipelineWgslTagFn(22)`
 			fn rayIntersectsBounds( ray: ${ rayStruct }, bounds: ${ bvhNodeBoundsStruct }, result: ptr<function, ${ rayIntersectionResultStruct }> ) -> u32 {
 
 				let boundsMin = vec3( bounds.min[0], bounds.min[1], bounds.min[2] );
@@ -78,7 +79,7 @@ export function getRaycastFirstHitFn( bvhData ) {
 			}
 
 		`,
-		intersectRangeFn: wgslTagFn/* wgsl */`
+		intersectRangeFn: pipelineWgslTagFn(23)`
 			fn intersectRange( ray: ${ rayStruct }, offset: u32, count: u32, result: ptr<function, ${ rayIntersectionResultStruct }> ) -> bool {
 
 				var didHit = false;
@@ -113,7 +114,7 @@ export function getRaycastFirstHitFn( bvhData ) {
 
 			}
 		`,
-		transformShapeFn: wgslTagFn/* wgsl */`
+		transformShapeFn: pipelineWgslTagFn(24)`
 			fn transformRay( ray: ptr<function, ${ rayStruct }>, objectIndex: u32 ) -> void {
 
 				let toLocal = ${ transforms }[ objectIndex ].inverseMatrixWorld;
@@ -126,7 +127,7 @@ export function getRaycastFirstHitFn( bvhData ) {
 
 			}
 		`,
-		transformResultFn: wgslTagFn/* wgsl */`
+		transformResultFn: pipelineWgslTagFn(25)`
 			fn transformResult( hit: ptr<function, ${ rayIntersectionResultStruct }>, objectIndex: u32 ) -> void {
 
 				let toLocal = ${ transforms }[ objectIndex ].inverseMatrixWorld;
@@ -135,7 +136,7 @@ export function getRaycastFirstHitFn( bvhData ) {
 
 			}
 		`,
-		resetShapeFn: wgslTagFn/* wgsl */`
+		resetShapeFn: pipelineWgslTagFn(26)`
 			fn resetRayScalar( objectIndex: u32 ) -> void {
 
 				${ scratchRayScalar } = 1.0;

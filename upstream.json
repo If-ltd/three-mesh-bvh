@@ -1,0 +1,24 @@
+{
+  "name": "three-mesh-bvh",
+  "version": "0.9.15",
+  "dist": {
+    "shasum": "0e070be254527155b4cc9285277cddaf531d8ef1",
+    "tarball": "https://registry.npmjs.org/three-mesh-bvh/-/three-mesh-bvh-0.9.15.tgz",
+    "fileCount": 104,
+    "integrity": "sha512-9xdEDkCzFoT8VPFH9DznwFSdbaIEjMvM106Iqq7TJurrIheUKDcdW4prfJTCxryih4XS/UxWs0H3K4MLMRFyOQ==",
+    "signatures": [
+      {
+        "sig": "MEUCIQDPh/045nI1e8ozWv44sVYBzJ41VC/2a6MjiQTTMnOLogIgQQ51my8q6TAi55VA3ziAL7Nyri04W9YM1rj+POFgOq4=",
+        "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+      },
+      {
+        "sig": "MEQCIDUCT6b6FK3x4kFNYVbpscn08Gq2cII7VpuaKn+Nc/YqAiAKaSuD7eabQIGyfRbbD70VAcnSswwrn4tYc5gfJNlz3w==",
+        "keyid": "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U"
+      }
+    ],
+    "unpackedSize": 2330373
+  },
+  "gitHead": "6f4964b7ac00c1ae1ec768615dc434b55c0401e2",
+  "license": "MIT",
+  "source": "https://github.com/gkjohnson/three-mesh-bvh"
+}

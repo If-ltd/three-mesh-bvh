@@ -1,5 +1,60 @@
 import { CodeNode, FunctionNode, Node, TSL } from 'three/webgpu';
 
+// Resolve against the renderer's captured owner, never a process-wide mutable backend.
+function pipelineTokens( node, builder ) {
+
+    const tokens = node.pipelineId ? builder.renderer?.studioRenderPipeline?.getShaderLibraryTokens( node.pipelineId ) : undefined;
+    if ( tokens && tokens.length !== node.tokens.length ) throw new Error( 'Rendering shader binding count mismatch' );
+    return tokens || node.tokens;
+
+}
+function nativeSource( node, builder ) {
+
+    return pipelineTokens( node, builder ).map( ( token, index ) => token + ( index < node.values.length ? String( node.values[ index ] ) : '' ) ).join( '' );
+
+}
+class PipelineFunctionNode extends FunctionNode {
+
+    constructor( id, tokens, values, includes ) {
+
+        super( '', includes, 'wgsl' );
+        this.pipelineId = id; this.tokens = tokens; this.values = values;
+
+    }
+    getNodeFunction( builder ) {
+
+        const data = builder.getDataFromNode( this );
+        if ( data.nodeFunction === undefined ) data.nodeFunction = builder.parser.parseFunction( nativeSource( this, builder ) );
+        return data.nodeFunction;
+
+    }
+}
+class PipelineCodeNode extends CodeNode {
+
+    constructor( id, tokens, values, includes ) {
+
+        super( '', includes, 'wgsl' );
+        this.pipelineId = id; this.tokens = tokens; this.values = values;
+
+    }
+    generate( builder ) {
+
+        super.generate( builder );
+        const code = nativeSource( this, builder );
+        builder.getCodeFromNode( this, this.getNodeType( builder ) ).code = code;
+        return code;
+
+    }
+}
+export const pipelineWgslFn = ( id, tokens, values, includes = [] ) => {
+
+    const node = new PipelineFunctionNode( id, tokens, values, includes );
+    return TSL.nodeProxyConstructor( ( ...params ) => node.call( ...params ), node );
+
+};
+export const pipelineWgsl = ( id, tokens, values, includes = [] ) => new PipelineCodeNode( id, tokens, values, includes );
+
+
 // minimal node that outputs a raw WGSL expression verbatim when built
 class LiteralExpression extends Node {
 
@@ -145,12 +200,13 @@ export class WGSLTagFnNode extends FunctionNode {
 
 	}
 
-	constructor( tokens, args, lang = 'wgsl' ) {
+	constructor( tokens, args, lang = 'wgsl', pipelineId = 0 ) {
 
 		super( '', extractIncludes( args ), lang );
 
 		this.isWGSLTagFnNode = true;
 		this.tokens = tokens;
+		this.pipelineId = pipelineId;
 		this.args = args;
 
 	}
@@ -165,7 +221,8 @@ export class WGSLTagFnNode extends FunctionNode {
 	// assemble the signature from tokens and arg names then parse
 	getNodeFunction( builder ) {
 
-		const { tokens, _normalizedArgs } = this;
+		const tokens = pipelineTokens( this, builder );
+		const { _normalizedArgs } = this;
 		const nodeData = builder.getDataFromNode( this );
 		let nodeFunction = nodeData.nodeFunction;
 		if ( nodeFunction === undefined ) {
@@ -227,7 +284,7 @@ export class WGSLTagFnNode extends FunctionNode {
 
 		const result = super.generate( builder, output );
 		const { _normalizedArgs } = this;
-		const fullCode = assembleTemplate( this.tokens, _normalizedArgs, builder );
+		const fullCode = assembleTemplate( pipelineTokens( this, builder ), _normalizedArgs, builder );
 
 		const { type } = this.getNodeFunction( builder );
 		const nodeCode = builder.getCodeFromNode( this, type );
@@ -247,12 +304,13 @@ export class WGSLTagCodeNode extends CodeNode {
 
 	}
 
-	constructor( tokens, args, lang = 'wgsl' ) {
+	constructor( tokens, args, lang = 'wgsl', pipelineId = 0 ) {
 
 		super( '', extractIncludes( args ), lang );
 
 		this.isWGSLTagCodeNode = true;
 		this.tokens = tokens;
+		this.pipelineId = pipelineId;
 		this.args = args;
 
 	}
@@ -268,7 +326,7 @@ export class WGSLTagCodeNode extends CodeNode {
 
 		if ( output === 'inline' ) {
 
-			return assembleTemplate( this.tokens, this._normalizedArgs, builder );
+			return assembleTemplate( pipelineTokens( this, builder ), this._normalizedArgs, builder );
 
 		} else {
 
@@ -283,7 +341,7 @@ export class WGSLTagCodeNode extends CodeNode {
 		super.generate( builder );
 
 		const nodeCode = builder.getCodeFromNode( this, this.getNodeType( builder ) );
-		nodeCode.code = assembleTemplate( this.tokens, this._normalizedArgs, builder );
+		nodeCode.code = assembleTemplate( pipelineTokens( this, builder ), this._normalizedArgs, builder );
 		return nodeCode.code;
 
 	}
@@ -327,3 +385,6 @@ export const wgslTagCode = ( tokens, ...args ) => new WGSLTagCodeNode( tokens, a
 // glsl versions
 export const glslTagFn = ( tokens, ...args ) => getFn( new WGSLTagFnNode( tokens, args, 'glsl' ) );
 export const glslTagCode = ( tokens, ...args ) => new WGSLTagCodeNode( tokens, args, 'glsl' );
+
+export const pipelineWgslTagFn = id => ( tokens, ...args ) => getFn( new WGSLTagFnNode( tokens, args, 'wgsl', id ) );
+export const pipelineWgslTagCode = id => ( tokens, ...args ) => new WGSLTagCodeNode( tokens, args, 'wgsl', id );

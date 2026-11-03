@@ -1,3 +1,4 @@
+import { pipelineWgslTagFn } from '../nodes/WGSLTagFnNode.js';
 /** @import { BVHComputeData } from '../BVHComputeData.js' */
 import { mat4 } from 'three/tsl';
 import { wgslTagFn } from '../nodes/WGSLTagFnNode.js';
@@ -24,7 +25,7 @@ export function getClosestPointToPointFn( bvhData ) {
 		shapeStruct: 'vec3f',
 		resultStruct: pointQueryResultStruct,
 
-		boundsOrderFn: wgslTagFn/* wgsl */`
+		boundsOrderFn: pipelineWgslTagFn(15)`
 			fn cppBoundsOrder( shape: vec3f, splitAxis: u32, node: ${ bvhNodeStruct } ) -> bool {
 
 				let toWorld = ${ scratchToWorldMat };
@@ -42,7 +43,7 @@ export function getClosestPointToPointFn( bvhData ) {
 			}
 		`,
 
-		intersectsBoundsFn: wgslTagFn/* wgsl */`
+		intersectsBoundsFn: pipelineWgslTagFn(16)`
 			fn cppIntersectsBounds( shape: vec3f, bounds: ${ bvhNodeBoundsStruct }, result: ptr<function, ${ pointQueryResultStruct }> ) -> u32 {
 
 				// return 1u;
@@ -75,7 +76,7 @@ export function getClosestPointToPointFn( bvhData ) {
 			}
 		`,
 
-		intersectRangeFn: wgslTagFn /* wgsl */`
+		intersectRangeFn: pipelineWgslTagFn(17)`
 			fn cppIntersectsRange( shape: vec3f, offset: u32, count: u32, result: ptr<function, ${ pointQueryResultStruct }> ) -> bool {
 
 				var didHit = false;
@@ -119,7 +120,7 @@ export function getClosestPointToPointFn( bvhData ) {
 			}
 		`,
 
-		resetShapeFn: wgslTagFn/* wgsl */`
+		resetShapeFn: pipelineWgslTagFn(18)`
 				fn cppResetShape( objectIndex: u32 ) -> void {
 
 					// node bounds are transformed by "toWorld" during the bounds tests. Only the
@@ -135,7 +136,7 @@ export function getClosestPointToPointFn( bvhData ) {
 				}
 			`,
 
-		transformShapeFn: wgslTagFn/* wgsl */`
+		transformShapeFn: pipelineWgslTagFn(19)`
 			fn cppTransformShape( shape: ptr<function, vec3f>, objectIndex: u32 ) -> void {
 
 				${ scratchToWorldMat } = ${ transforms }[ objectIndex ].matrixWorld;
@@ -143,7 +144,7 @@ export function getClosestPointToPointFn( bvhData ) {
 			}
 		`,
 
-		transformResultFn: wgslTagFn/* wgsl */`
+		transformResultFn: pipelineWgslTagFn(20)`
 			fn cppTransformResult( result: ptr<function, ${ pointQueryResultStruct }>, objectIndex: u32 ) -> void {
 
 				result.objectIndex = objectIndex;

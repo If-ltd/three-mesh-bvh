@@ -1,3 +1,4 @@
+import { pipelineWgslTagFn } from '../nodes/WGSLTagFnNode.js';
 /** @import { FunctionNode } from 'three/tsl'; */
 import { wgslTagFn } from '../nodes/WGSLTagFnNode.js';
 import { rayIntersectionResultStruct, rayStruct } from './structs.js';
@@ -7,7 +8,7 @@ import { rayIntersectionResultStruct, rayStruct } from './structs.js';
  * @type {FunctionNode}
  * @section TSL Functions
  */
-export const closestPointToTriangle = wgslTagFn/* wgsl */`
+export const closestPointToTriangle = pipelineWgslTagFn(36)`
 	// fn
 	fn closestPointToTriangle(
 		p: vec3f,
@@ -62,7 +63,7 @@ export const closestPointToTriangle = wgslTagFn/* wgsl */`
  * @type {FunctionNode}
  * @section TSL Functions
  */
-export const intersectRayTriangle = wgslTagFn/* wgsl */ `
+export const intersectRayTriangle = pipelineWgslTagFn(37)`
 	// fn
 	fn intersectRayTriangle( ray: ${ rayStruct }, a: vec3f, b: vec3f, c: vec3f, threshold: f32 ) -> ${ rayIntersectionResultStruct } {
 
@@ -129,7 +130,7 @@ export const intersectRayTriangle = wgslTagFn/* wgsl */ `
  * @type {FunctionNode}
  * @section TSL Functions
  */
-export const ndcToCameraRay = wgslTagFn/* wgsl */`
+export const ndcToCameraRay = pipelineWgslTagFn(38)`
 	// fn
 	fn ndcToCameraRay( ndc: vec2f, inverseModelViewProjection: mat4x4f ) -> ${ rayStruct } {
 

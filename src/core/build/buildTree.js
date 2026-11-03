@@ -122,6 +122,12 @@ export function buildTree( bvh, primitiveBounds, offset, count, options, loadRan
 
 export function buildPackedTree( bvh, options ) {
 
+	if ( options.studioBvh ) {
+
+		return options.studioBvh.buildPackedTree( bvh, options );
+
+	}
+
 	const BufferConstructor = options.useSharedArrayBuffer ? SharedArrayBuffer : ArrayBuffer;
 
 	// get the range of buffer data to construct / arrange

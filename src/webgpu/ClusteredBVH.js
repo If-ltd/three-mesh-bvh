@@ -68,6 +68,8 @@ export class ClusteredBVH extends BVH {
 
 	init( options ) {
 
+		this.studioBvh = options.studioBvh;
+
 		let total = 0;
 		const { objects, bvhMap, matrixWorld } = this;
 
@@ -257,7 +259,7 @@ export class ClusteredBVH extends BVH {
 				} else {
 
 					// subdivided into clusters - one primitive per cluster cut point
-					_traverseClusters( bvh, primitiveLimit, ( r, node32Index ) => {
+					this._traverseClusters( bvh, primitiveLimit, ( r, node32Index ) => {
 
 						pushPrimitive( instance, objectIndex, r, node32Index / UINT32_PER_NODE );
 
@@ -271,11 +273,18 @@ export class ClusteredBVH extends BVH {
 
 	}
 
+	_traverseClusters( bvh, primitiveLimit, callback ) {
+
+		if ( this.studioBvh ) this.studioBvh.traverseClusters( bvh, primitiveLimit, callback );
+		else _traverseClusters( bvh, primitiveLimit, callback );
+
+	}
+
 	_countRelevantLeafNodes( bvh ) {
 
 		const { primitiveLimit } = this;
 		let total = 0;
-		_traverseClusters( bvh, primitiveLimit, ( r, node32Index, count, isLeaf ) => {
+		this._traverseClusters( bvh, primitiveLimit, ( r, node32Index, count, isLeaf ) => {
 
 			total ++;
 

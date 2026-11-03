@@ -68,6 +68,8 @@ export class BVH {
 
 	init( options ) {
 
+		this.studioBvh = options.studioBvh;
+
 		options = {
 			...DEFAULT_OPTIONS,
 			...options,
@@ -243,6 +245,8 @@ export class BVH {
 	 * rebuilding the BVH but produces a less optimal tree after large vertex deformations.
 	 */
 	refit( /* nodeIndices = null */ ) {
+
+		if ( this.studioBvh ) { this.studioBvh.refit( this ); return; }
 
 		// TODO: add support for "nodeIndices"
 		// if ( nodeIndices && Array.isArray( nodeIndices ) ) {

@@ -77,34 +77,18 @@ export const intersectRayTriangle = pipelineWgslTagFn(37)`
 		let n = cross( edge1, edge2 );
 
 		let det = - dot( ray.direction, n );
-		if ( abs( det ) < DET_EPSILON ) {
-
-			return result;
-
-		}
-
-		let invdet = 1.0 / det;
-
+		// Test all rejection conditions together. Parallel rays still miss,
+		// but use a safe divisor while the other lanes compute barycentrics.
+		let parallel = abs( det ) < DET_EPSILON;
+		let invdet = 1.0 / select( det, 1.0, parallel );
 		let AO = ray.origin - a;
 		let DAO = cross( AO, ray.direction );
 
 		let u = dot( edge2, DAO ) * invdet;
-		if ( u < 0.0 || u > 1.0 ) {
-
-			return result;
-
-		}
-
 		let v = - dot( edge1, DAO ) * invdet;
-		if ( v < 0.0 || u + v > 1.0 ) {
-
-			return result;
-
-		}
-
 		let t = dot( AO, n ) * invdet;
 		let w = 1.0 - u - v;
-		if ( t < threshold ) {
+		if ( parallel | ( u < 0.0 ) | ( u > 1.0 ) | ( v < 0.0 ) | ( u + v > 1.0 ) | ( t < threshold ) ) {
 
 			return result;
 

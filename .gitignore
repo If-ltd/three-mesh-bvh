@@ -66,3 +66,4 @@ example/dev-bundle
 *.generated.js
 
 build/**
+/release-assets/

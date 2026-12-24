@@ -9,3 +9,5 @@ export * from './tsl/constants.js';
 // temporary exports
 export * from './nodes/NodeProxy.js';
 export * from './nodes/WGSLTagFnNode.js';
+
+export { pipelineWgslFn, pipelineWgsl, pipelineWgslTagFn, pipelineWgslTagCode } from './nodes/WGSLTagFnNode.js';

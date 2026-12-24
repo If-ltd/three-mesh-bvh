@@ -1,3 +1,4 @@
+import type { Object3D } from 'three';
 import { ObjectBVH } from 'three-mesh-bvh';
 
 export class BVHComputeData {
@@ -27,10 +28,14 @@ export class BVHComputeData {
 	constructor( bvh: ObjectBVH | object | object[], options?: {
 		attributes?: Record<string, string>;
 		autogenerateBvh?: boolean;
+		studioBvh?: unknown;
 	} );
 
 	update(): void;
 	updateAsync(): Promise<void>;
+	getRootObject(): Object3D;
+	updateTransforms(): void;
+	dispose(): void;
 	getShapecastFn( options: {
 		name?: string;
 		shapeStruct: unknown;

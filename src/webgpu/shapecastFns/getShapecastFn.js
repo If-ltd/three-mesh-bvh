@@ -1,3 +1,4 @@
+import { pipelineWgslTagCode, pipelineWgslTagFn } from '../nodes/WGSLTagFnNode.js';
 /** @import { StructTypeNode } from 'three/webgpu' */
 /** @import { BVHComputeData } from '../BVHComputeData.js' */
 import { wgslTagCode, wgslTagFn } from '../nodes/WGSLTagFnNode.js';
@@ -24,6 +25,7 @@ import { NOT_INTERSECTED, STOP_TRAVERSAL } from '../../core/Constants.js';
  * @param {Function|null} [options.transformShapeFn] - function node that transforms the shape into object local space.
  * @param {Function|null} [options.transformResultFn] - function node that transforms a hit result back to world space.
  * @param {Function|null} [options.resetShapeFn] - function node called after each BLAS traversal to reset any per-object state set by `transformShapeFn`.
+ * @param {boolean} [options.terminateOnHit=false] - Stop at the first accepted leaf hit, after transforming its result and resetting per-object state. Use for occlusion, not nearest-hit queries.
  * @returns {Function} TSL function node for the traversal.
  */
 export function getShapecastFn( bvhData, options ) {
@@ -45,6 +47,7 @@ export function getShapecastFn( bvhData, options ) {
 		transformShapeFn = null,
 		transformResultFn = null,
 		resetShapeFn = null,
+		terminateOnHit = false,
 	} = options;
 
 	// these are proxy nodes, so they can be referenced before the storage buffers exist
@@ -53,7 +56,7 @@ export function getShapecastFn( bvhData, options ) {
 	let prefixSnippet = '';
 	if ( prefixFn ) {
 
-		prefixSnippet = wgslTagCode/* wgsl */`${ prefixFn }();`;
+		prefixSnippet = pipelineWgslTagCode(28)`${ prefixFn }();`;
 
 	}
 
@@ -61,28 +64,28 @@ export function getShapecastFn( bvhData, options ) {
 	let transformResultSnippet = '';
 	if ( transformResultFn ) {
 
-		transformResultSnippet = wgslTagCode/* wgsl */`${ transformResultFn }( result, objectIndex );`;
+		transformResultSnippet = pipelineWgslTagCode(29)`${ transformResultFn }( result, objectIndex );`;
 
 	}
 
 	let transformShapeSnippet = '';
 	if ( transformShapeFn ) {
 
-		transformShapeSnippet = wgslTagCode/* wgsl */`${ transformShapeFn }( &localShape, objectIndex );`;
+		transformShapeSnippet = pipelineWgslTagCode(30)`${ transformShapeFn }( &localShape, objectIndex );`;
 
 	}
 
 	let resetShapeSnippet = '';
 	if ( resetShapeFn ) {
 
-		resetShapeSnippet = wgslTagCode/* wgsl */`${ resetShapeFn }( objectIndex );`;
+		resetShapeSnippet = pipelineWgslTagCode(31)`${ resetShapeFn }( objectIndex );`;
 
 	}
 
 	let leftToRightSnippet = '';
 	if ( boundsOrderFn ) {
 
-		leftToRightSnippet = wgslTagCode/* wgsl */`
+		leftToRightSnippet = pipelineWgslTagCode(32)`
 			let leftToRight = ${ boundsOrderFn }( localShape, splitAxis, node );
 			c1 = select( rightIndex, leftIndex, leftToRight );
 			c2 = select( leftIndex, rightIndex, leftToRight );
@@ -92,14 +95,26 @@ export function getShapecastFn( bvhData, options ) {
 
 	}
 
-	const resultPtrSnippet = resultStruct ? wgslTagCode/* wgsl */`result: ptr<function, ${ resultStruct }>` : '';
+	// Occlusion queries only need one accepted blocker. Keep the normal traversal
+	// for nearest-hit queries and when filtering rejects a triangle or object.
+	const terminateSnippet = terminateOnHit ? pipelineWgslTagCode(33)`
+		if ( blasDidHit ) {
+
+			${ transformResultSnippet }
+			${ resetShapeSnippet }
+			return true;
+
+		}
+	` : '';
+
+	const resultPtrSnippet = resultStruct ? pipelineWgslTagCode(34)`result: ptr<function, ${ resultStruct }>` : '';
 	const resultArg = resultStruct ? 'result' : '';
 
 	// The TLAS and per-cluster BLAS are traversed with a single shared stack and loop. A thread
 	// inside a cluster's BLAS ( using its transformed localShape ) and a thread still in the TLAS
 	// run the same loop body, keeping SIMD lanes converged instead of recursing into a separate
 	// BLAS fn.
-	const tlasFn = wgslTagFn/* wgsl */`
+	const tlasFn = pipelineWgslTagFn(35)`
 		// fn
 		fn ${ name }( shape: ${ shapeStruct }, ${ resultPtrSnippet } ) -> bool {
 
@@ -196,6 +211,7 @@ export function getShapecastFn( bvhData, options ) {
 							return true;
 
 						}
+						${ terminateSnippet }
 
 					}
 

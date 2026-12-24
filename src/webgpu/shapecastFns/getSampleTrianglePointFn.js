@@ -1,3 +1,4 @@
+import { pipelineWgslTagFn } from '../nodes/WGSLTagFnNode.js';
 /** @import { BVHComputeData } from '../BVHComputeData.js' */
 import { wgslTagFn } from '../nodes/WGSLTagFnNode.js';
 
@@ -23,7 +24,7 @@ export function getSampleTrianglePointFn( bvhData ) {
 
 		} ).join( '\n' );
 
-	return wgslTagFn/* wgsl */`
+	return pipelineWgslTagFn(27)`
 		// fn
 		fn bvh_sampleTrianglePoint( barycoord: vec3f, indices: vec3u ) -> ${ structs.attributes } {
 

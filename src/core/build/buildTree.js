@@ -147,6 +147,12 @@ export function buildTree( bvh, primitiveBounds, offset, count, options, loadRan
 
 export function buildPackedTree( bvh, options ) {
 
+	if ( options.studioBvh ) {
+
+		return options.studioBvh.buildPackedTree( bvh, options );
+
+	}
+
 	// get the range of buffer data to construct / arrange
 	const rootRanges = bvh.getRootRanges( options.range );
 	const firstRange = rootRanges[ 0 ];

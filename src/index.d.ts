@@ -23,6 +23,8 @@ export interface HitPointInfo {
 }
 
 export interface BVHOptions {
+	/** Optional host bridge for a captured Rust rendering pipeline. */
+	studioBvh?: unknown;
 	strategy?: SplitStrategy;
 	maxDepth?: number;
 	/** @deprecated Use targetLeafSize instead */

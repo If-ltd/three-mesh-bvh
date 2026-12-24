@@ -333,6 +333,32 @@ export function appendGeometryData( bvh, range, writeOffset, target, attributeSt
 	const { geometry, mesh = null } = bvh;
 	const { vertexStart, vertexCount } = range;
 	const attributesBufferF32 = new Float32Array( target );
+    if ( bvhData.studioBvh ) {
+
+        const attributeList = attributeStruct.membersLayout.map( ( { name } ) => {
+            const attr = geometry.attributes[ name ];
+            bvhData.getDefaultAttributeValue( name, _def );
+            const defaults = _def.toArray();
+            const transformed = mesh && [ 'position', 'normal', 'tangent' ].includes( name );
+            const components = attr ? ( transformed ? 4 : attr.itemSize ) : 0;
+            const values = new Float64Array( vertexCount * components );
+            const getters = [ 'getX', 'getY', 'getZ', 'getW' ];
+            for ( let i = 0; attr && i < vertexCount; i ++ ) {
+                if ( transformed ) {
+                    _vec.set( ...defaults );
+                    for ( let c = 0; c < attr.itemSize; c ++ ) _vec.setComponent( c, attr[ getters[ c ] ]( i + vertexStart ) );
+                    mesh.applyBoneTransform( i + vertexStart, _vec );
+                    _vec.toArray( values, i * 4 );
+                } else {
+                    for ( let c = 0; c < components; c ++ ) values[ i * components + c ] = attr[ getters[ c ] ]( i + vertexStart );
+                }
+            }
+            return { components, defaults, values };
+        } );
+        attributesBufferF32.set( bvhData.studioBvh.packGeometry( vertexCount, attributeStruct.getLength(), attributeList ), writeOffset * attributeStruct.getLength() );
+        return;
+
+    }
 	const attrStructLength = attributeStruct.getLength();
 	attributeStruct.membersLayout.forEach( ( { name }, interleavedOffset ) => {
 

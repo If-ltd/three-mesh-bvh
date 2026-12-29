@@ -1,4 +1,4 @@
-import { pipelineWgslFn } from './nodes/WGSLTagFnNode.js';
+import { pipelineWgslFn } from '../webgpu/nodes/WGSLTagFnNode.js';
 /** @import { BVHComputeData } from './BVHComputeData.js' */
 import { wgslFn } from 'three/tsl';
 import { intersectionResultStruct, intersectsBounds, constants } from './common_functions.wgsl.js';

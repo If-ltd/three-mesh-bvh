@@ -1,6 +1,6 @@
 /** @import { StructTypeNode } from 'three/webgpu' */
 /** @import { BVHComputeData } from '../BVHComputeData.js' */
-import { Vector4 } from 'three';
+import { DataUtils, Vector3, Vector4 } from 'three';
 import { BYTES_PER_NODE, UINT32_PER_NODE, IS_LEAFNODE_FLAG } from '../../core/Constants.js';
 import { IS_LEAF, LEFT_NODE, RIGHT_NODE } from '../../core/utils/nodeBufferUtils.js';
 
@@ -12,6 +12,9 @@ export const GPU_UINT32_PER_NODE = GPU_BYTES_PER_NODE / 4;
 // scratch
 const _def = /* @__PURE__ */ new Vector4();
 const _vec = /* @__PURE__ */ new Vector4();
+const _position = /* @__PURE__ */ new Vector3();
+const _defArray = [ 0, 0, 0, 0 ];
+const _morphOffset = [ 0, 0, 0, 0 ];
 
 // writes the bounds of a source node into "target" at float offset "t32", turning the
 // [ Infinity, - Infinity ] bounds of an empty leaf into [ 1, - 1 ] so the GPU never enters it
@@ -74,7 +77,7 @@ function dereferenceIndex( indexAttr, indirectBuffer ) {
  *
  * @private
  * @param {Object} bvh
- * @param {Array|null} primitiveInfo - Per-primitive `{ transformSlot, nodeOffset }` used to encode TLAS
+ * @param {Array|null} primitiveInfo - Per-primitive `{ objectIndex, nodeOffset }` used to encode TLAS
  * leaves. Pass null to write only the node bounds and leave the existing node data in place, as when
  * refreshing a refit tree whose topology is unchanged.
  * @param {number} nodeWriteOffset
@@ -114,7 +117,7 @@ export function appendBVHData( bvh, primitiveInfo, nodeWriteOffset, target ) {
 
 			if ( isLeaf ) {
 
-				// TLAS leaf - stores the placement / transform slot (low 24 bits, tagged with
+				// TLAS leaf - stores the object index (low 24 bits, tagged with
 				// 0xFF in the top byte) and the cluster subtree's absolute node offset, which the
 				// GPU enters directly as the BLAS entry node.
 				const offset = rootBuffer32[ r32 + 6 ];
@@ -122,15 +125,15 @@ export function appendBVHData( bvh, primitiveInfo, nodeWriteOffset, target ) {
 
 				// an empty bvh produces a single primitiveless leaf with no primitiveInfo entry; its
 				// degenerate bounds keep the GPU from traversing into it, so write an empty placeholder.
-				const { transformSlot, nodeOffset } = count === 0 ? { transformSlot: 0, nodeOffset: 0 } : primitiveInfo[ offset ];
-				if ( transformSlot > 0x00ffffff ) {
+				const { objectIndex, nodeOffset } = count === 0 ? { objectIndex: 0, nodeOffset: 0 } : primitiveInfo[ offset ];
+				if ( objectIndex > 0x00ffffff ) {
 
-					throw new Error( `packBVHBufferUtils: transform slot ${ transformSlot } exceeds the 24-bit TLAS leaf limit.` );
+					throw new Error( `packBVHBufferUtils: object index ${ objectIndex } exceeds the 24-bit TLAS leaf limit.` );
 
 				}
 
 				targetU32[ n32 + 12 ] = nodeOffset;
-				targetU32[ n32 + 13 ] = 0xFF000000 | ( transformSlot & 0x00ffffff );
+				targetU32[ n32 + 13 ] = 0xFF000000 | ( objectIndex & 0x00ffffff );
 
 			} else {
 
@@ -159,6 +162,34 @@ export function appendBVHData( bvh, primitiveInfo, nodeWriteOffset, target ) {
 export function getSubtreeNodeCount( root, nodeIndex ) {
 
 	return spanOf( new Uint16Array( root ), new Uint32Array( root ), nodeIndex );
+
+}
+
+/**
+ * Returns the range of primitives under a BVH root, from its leaves.
+ *
+ * @private
+ * @param {ArrayBuffer} root - A single BVH root's packed node buffer.
+ * @returns {{offset:number,count:number}}
+ */
+export function getRootPrimitiveRange( root ) {
+
+	const rootBuffer16 = new Uint16Array( root );
+	const rootBuffer32 = new Uint32Array( root );
+	let offset = Infinity;
+	let count = 0;
+	for ( let n32 = 0, l = rootBuffer32.length; n32 < l; n32 += UINT32_PER_NODE ) {
+
+		if ( IS_LEAF( n32 * 2, rootBuffer16 ) ) {
+
+			offset = Math.min( offset, rootBuffer32[ n32 + 6 ] );
+			count += rootBuffer16[ n32 * 2 + 14 ];
+
+		}
+
+	}
+
+	return { offset: count === 0 ? 0 : offset, count };
 
 }
 
@@ -316,56 +347,163 @@ export function appendIndexData( bvh, range, valueOffset, writeOffset, target ) 
 }
 
 /**
- * Writes a BVH's interleaved per-vertex attributes into the shared attribute buffer, filling missing
- * attributes with their defaults and applying bone transforms for skinned meshes.
+ * An attribute in the packed per-vertex layout.
+ *
+ * @typedef {Object} AttributeLayoutMember
+ * @property {string} name - Geometry attribute name.
+ * @property {string} type - Attribute type, eg "vec3f" or "oct16".
+ * @property {string} structType - WGSL type of the unpacked value in the attribute struct.
+ * @property {number} offset - Offset within the vertex in 32-bit words.
+ * @property {number} size - Size in 32-bit words.
+ */
+
+/**
+ * The tightly packed per-vertex attribute layout, as in `BVHComputeData.attributeLayout`.
+ *
+ * @typedef {Object} AttributeLayout
+ * @property {Array<AttributeLayoutMember>} members - Attributes in declaration order.
+ * @property {number} stride - Vertex stride in 32-bit words.
+ */
+
+// size in 32-bit words of each supported attribute type and the struct type it unpacks to. "oct16"
+// octahedron-encodes a direction plus the sign of w into one word, "2x16float" and "4x16float" store
+// two and four half floats.
+const ATTRIBUTE_TYPES = {
+	f32: { size: 1, structType: 'f32' },
+	vec2f: { size: 2, structType: 'vec2f' },
+	vec3f: { size: 3, structType: 'vec3f' },
+	vec4f: { size: 4, structType: 'vec4f' },
+	oct16: { size: 1, structType: 'vec4f' },
+	'2x16float': { size: 1, structType: 'vec2f' },
+	'4x16float': { size: 2, structType: 'vec4f' },
+};
+
+/**
+ * Returns the tightly packed layout of the per-vertex attributes: each member's offset and size in
+ * 32-bit words, in declaration order and without padding, and the vertex stride in words.
+ *
+ * @private
+ * @param {Record<string,string>} attributes - Attribute name to attribute type map.
+ * @returns {AttributeLayout}
+ */
+export function getAttributeLayout( attributes ) {
+
+	const members = [];
+	let stride = 0;
+	for ( const name in attributes ) {
+
+		const type = attributes[ name ];
+		const info = ATTRIBUTE_TYPES[ type ];
+		if ( ! info ) {
+
+			throw new Error( `BVHComputeData: Unsupported attribute type "${ type }" for "${ name }".` );
+
+		}
+
+		const { size, structType } = info;
+		members.push( { name, type, structType, offset: stride, size } );
+		stride += size;
+
+	}
+
+	return { members, stride };
+
+}
+
+// adds the mesh's weighted morph target offsets for vertex "index" to "target", as three's "Mesh.getVertexPosition"
+// does for positions
+// NOTE: three.js has no function for reading the morphed value of attributes other than the position. Use one if it's
+// added.
+function applyMorphTargets( mesh, morphAttributes, index, target ) {
+
+	const { morphTargetInfluences } = mesh;
+	const { morphTargetsRelative } = mesh.geometry;
+	_morphOffset.fill( 0 );
+	for ( let i = 0, l = morphAttributes.length; i < l; i ++ ) {
+
+		const influence = morphTargetInfluences[ i ];
+		if ( influence === 0 ) {
+
+			continue;
+
+		}
+
+		const morphAttribute = morphAttributes[ i ];
+		for ( let c = 0, cl = morphAttribute.itemSize; c < cl; c ++ ) {
+
+			// absolute morph targets store the morphed value rather than the offset
+			const value = morphAttribute.getComponent( index, c );
+			const morphOffset = morphTargetsRelative ? value : value - target.getComponent( c );
+			_morphOffset[ c ] += influence * morphOffset;
+
+		}
+
+	}
+
+	target.x += _morphOffset[ 0 ];
+	target.y += _morphOffset[ 1 ];
+	target.z += _morphOffset[ 2 ];
+	target.w += _morphOffset[ 3 ];
+
+}
+
+/**
+ * Writes a BVH's per-vertex attributes into the shared attribute buffer at the offsets given by the
+ * layout, filling missing attributes with their defaults and applying bone transforms for skinned meshes.
  *
  * @private
  * @param {Object} bvh
  * @param {{vertexStart:number,vertexCount:number}} range
  * @param {number} writeOffset
- * @param {ArrayBuffer} target
- * @param {StructTypeNode} attributeStruct
+ * @param {Float32Array} target
+ * @param {AttributeLayout} layout - From `getAttributeLayout`.
  * @param {BVHComputeData} bvhData - Provides per-attribute defaults via `getDefaultAttributeValue`.
  */
-export function appendGeometryData( bvh, range, writeOffset, target, attributeStruct, bvhData ) {
+export function appendGeometryData( bvh, range, writeOffset, target, layout, bvhData ) {
 
-	// if "mesh" is present then it is assumed to be a SkinnedMeshBVH
+	// if "mesh" is present then it is assumed to be a SkinnedMeshBVH, whose positions are posed by the morph targets
+	// and bones, normals and tangents by the bones, and every attribute by its morph targets
 	const { geometry, mesh = null } = bvh;
 	const { vertexStart, vertexCount } = range;
-	const attributesBufferF32 = new Float32Array( target );
-    if ( bvhData.studioBvh ) {
+	const { members, stride } = layout;
+	const words = new Uint32Array( target.buffer, target.byteOffset, target.length );
+	members.forEach( ( { name, type, structType, offset, size } ) => {
 
-        const attributeList = attributeStruct.membersLayout.map( ( { name } ) => {
-            const attr = geometry.attributes[ name ];
-            bvhData.getDefaultAttributeValue( name, _def );
-            const defaults = _def.toArray();
-            const transformed = mesh && [ 'position', 'normal', 'tangent' ].includes( name );
-            const components = attr ? ( transformed ? 4 : attr.itemSize ) : 0;
-            const values = new Float64Array( vertexCount * components );
-            const getters = [ 'getX', 'getY', 'getZ', 'getW' ];
-            for ( let i = 0; attr && i < vertexCount; i ++ ) {
-                if ( transformed ) {
-                    _vec.set( ...defaults );
-                    for ( let c = 0; c < attr.itemSize; c ++ ) _vec.setComponent( c, attr[ getters[ c ] ]( i + vertexStart ) );
-                    mesh.applyBoneTransform( i + vertexStart, _vec );
-                    _vec.toArray( values, i * 4 );
-                } else {
-                    for ( let c = 0; c < components; c ++ ) values[ i * components + c ] = attr[ getters[ c ] ]( i + vertexStart );
-                }
-            }
-            return { components, defaults, values };
-        } );
-        attributesBufferF32.set( bvhData.studioBvh.packGeometry( vertexCount, attributeStruct.getLength(), attributeList ), writeOffset * attributeStruct.getLength() );
-        return;
-
-    }
-	const attrStructLength = attributeStruct.getLength();
-	attributeStruct.membersLayout.forEach( ( { name }, interleavedOffset ) => {
-
-		// TODO: we should be able to have access to memory layout offsets here via the struct
-		// API but it's not currently available.
 		const attr = geometry.attributes[ name ];
 		bvhData.getDefaultAttributeValue( name, _def );
+
+		const isPosition = mesh && name === 'position';
+		const isBoneTransformed = mesh && mesh.isSkinnedMesh && ( name === 'normal' || name === 'tangent' );
+		const morphAttributes = mesh && mesh.morphTargetInfluences && ! isPosition ? geometry.morphAttributes[ name ] : null;
+		const isPosed = isPosition || isBoneTransformed || Boolean( morphAttributes );
+
+		// copy straight from the backing array since per-vertex accessors dominate update time on large
+		// scenes. Normalized, half float, posed and packed values need the accessor path below to be converted.
+		const isPacked = structType !== type;
+		if ( attr && ! isPosed && ! isPacked && ! attr.normalized && ! attr.isFloat16BufferAttribute ) {
+
+			const { itemSize } = attr;
+			const array = attr.isInterleavedBufferAttribute ? attr.data.array : attr.array;
+			const attrStride = attr.isInterleavedBufferAttribute ? attr.data.stride : itemSize;
+			const attrOffset = attr.isInterleavedBufferAttribute ? attr.offset : 0;
+			const copyCount = Math.min( itemSize, size );
+			_def.toArray( _defArray );
+
+			for ( let i = 0; i < vertexCount; i ++ ) {
+
+				const readIndex = ( i + vertexStart ) * attrStride + attrOffset;
+				const writeIndex = ( writeOffset + i ) * stride + offset;
+				for ( let c = 0; c < size; c ++ ) {
+
+					target[ writeIndex + c ] = c < copyCount ? array[ readIndex + c ] : _defArray[ c ];
+
+				}
+
+			}
+
+			return;
+
+		}
 
 		for ( let i = 0; i < vertexCount; i ++ ) {
 
@@ -390,9 +528,25 @@ export function appendGeometryData( bvh, range, writeOffset, target, attributeSt
 
 				}
 
-				if ( mesh && ( name === 'position' || name === 'normal' || name === 'tangent' ) ) {
+				if ( isPosition ) {
 
-					mesh.applyBoneTransform( i + vertexStart, _vec );
+					// posed by the morph targets and bones, as the BVH bounds are
+					mesh.getVertexPosition( i + vertexStart, _position );
+					_vec.set( _position.x, _position.y, _position.z, _vec.w );
+
+				} else {
+
+					if ( morphAttributes ) {
+
+						applyMorphTargets( mesh, morphAttributes, i + vertexStart, _vec );
+
+					}
+
+					if ( isBoneTransformed ) {
+
+						mesh.applyBoneTransform( i + vertexStart, _vec );
+
+					}
 
 				}
 
@@ -402,10 +556,69 @@ export function appendGeometryData( bvh, range, writeOffset, target, attributeSt
 
 			}
 
-			_vec.toArray( attributesBufferF32, ( writeOffset + i ) * attrStructLength + interleavedOffset * 4 );
+			const writeIndex = ( writeOffset + i ) * stride + offset;
+			if ( type === 'oct16' ) {
+
+				words[ writeIndex ] = packOct16( _vec );
+
+			} else if ( type === '2x16float' ) {
+
+				words[ writeIndex ] = toHalfFloat( _vec.x ) | ( toHalfFloat( _vec.y ) << 16 );
+
+			} else if ( type === '4x16float' ) {
+
+				words[ writeIndex ] = toHalfFloat( _vec.x ) | ( toHalfFloat( _vec.y ) << 16 );
+				words[ writeIndex + 1 ] = toHalfFloat( _vec.z ) | ( toHalfFloat( _vec.w ) << 16 );
+
+			} else {
+
+				for ( let c = 0; c < size; c ++ ) {
+
+					target[ writeIndex + c ] = _vec.getComponent( c );
+
+				}
+
+			}
 
 		}
 
 	} );
+
+}
+
+// clamped first since DataUtils.toHalfFloat warns on every out of range value
+function toHalfFloat( v ) {
+
+	return DataUtils.toHalfFloat( Math.max( - 65504, Math.min( 65504, v ) ) );
+
+}
+
+/**
+ * Octahedron-encodes the direction of a vector's xyz into one word: u as snorm16 in the low bits,
+ * v as a 15-bit snorm above it, and the sign of w in the top bit. Unpacked in `getVertexFn`. Only
+ * the direction and the sign of w are kept, so a zero vector unpacks to ( 0, 0, 1, 1 ).
+ *
+ * @private
+ * @param {Vector4} v
+ * @returns {number}
+ */
+export function packOct16( v ) {
+
+	const { x, y, z, w } = v;
+	const l1 = Math.abs( x ) + Math.abs( y ) + Math.abs( z );
+	let u = l1 === 0 ? 0 : x / l1;
+	let t = l1 === 0 ? 0 : y / l1;
+	if ( z < 0 ) {
+
+		// fold the lower hemisphere over the diagonals
+		const pu = u;
+		u = ( 1 - Math.abs( t ) ) * ( pu >= 0 ? 1 : - 1 );
+		t = ( 1 - Math.abs( pu ) ) * ( t >= 0 ? 1 : - 1 );
+
+	}
+
+	const qu = Math.round( Math.max( - 1, Math.min( 1, u ) ) * 32767 );
+	const qv = Math.round( Math.max( - 1, Math.min( 1, t ) ) * 16383 );
+	return ( ( qu & 0xffff ) | ( ( qv & 0x7fff ) << 16 ) | ( w < 0 ? 0x80000000 : 0 ) ) >>> 0;
 
 }

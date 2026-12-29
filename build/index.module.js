@@ -1,4 +1,4 @@
-import { Box3, Matrix4, BufferAttribute, Vector3, Vector2, Plane, Line3, Triangle, REVISION, BackSide, DoubleSide, Ray, FrontSide, BufferGeometry, Sphere, Mesh, Object3D, Group, LineBasicMaterial, MeshBasicMaterial, Line, LineSegments, LineLoop, Points, BatchedMesh, RGBAFormat, RGFormat, RedFormat, RGBAIntegerFormat, RGIntegerFormat, RedIntegerFormat, DataTexture, NearestFilter, IntType, UnsignedIntType, FloatType, UnsignedByteType, UnsignedShortType, ByteType, ShortType, Vector4, Matrix3 } from 'three';
+import { Box3, Matrix4, BufferAttribute, Vector3, Vector2, Plane, Line3, Triangle, REVISION as REVISION$1, BackSide, DoubleSide, Ray, FrontSide, BufferGeometry, Sphere, Mesh, Object3D, Group, LineBasicMaterial, MeshBasicMaterial, Line, LineSegments, LineLoop, Points, BatchedMesh, RGBAFormat, RGFormat, RedFormat, RGBAIntegerFormat, RGIntegerFormat, RedIntegerFormat, DataTexture, NearestFilter, IntType, UnsignedIntType, FloatType, UnsignedByteType, UnsignedShortType, ByteType, ShortType, Vector4, Matrix3 } from 'three';
 
 // Split strategy constants
 
@@ -556,6 +556,10 @@ function getOptimalSplit( nodeBoundingData, centroidBoundingData, primitiveBound
 
 		}
 
+	} else if ( typeof strategy === 'function' ) {
+
+		( { axis, pos } = strategy( nodeBoundingData, centroidBoundingData, primitiveBounds, offset, count, primitiveBounds.offset ) );
+
 	} else {
 
 		console.warn( `BVH: Invalid build strategy value ${ strategy } used.` );
@@ -786,6 +790,12 @@ function buildTree( bvh, primitiveBounds, offset, count, options, loadRange ) {
 }
 
 function buildPackedTree( bvh, options ) {
+
+	if ( options.studioBvh ) {
+
+		return options.studioBvh.buildPackedTree( bvh, options );
+
+	}
 
 	// get the range of buffer data to construct / arrange
 	const rootRanges = bvh.getRootRanges( options.range );
@@ -1536,10 +1546,31 @@ const BVHTraversalHelper = new ( class {
 
 } )();
 
+/*******************************************************/
+/* This file is generated from "Revision.template.js". */
+/*******************************************************/
+const REVISION = '0.10.1+moda.1';
+
 /** @import { Matrix4 } from 'three' */
 
 const _tempBox = /* @__PURE__ */ new Box3();
 const _tempBuffer = /* @__PURE__ */ new Float32Array( 6 );
+
+// mark the page as using three-mesh-bvh, like three.js' "__THREE__". This is set here rather than in the entry
+// file since every BVH class extends this one, while bundlers can skip the entry file due to "sideEffects": false
+if ( typeof window !== 'undefined' ) {
+
+	if ( window.__THREE_MESH_BVH__ ) {
+
+		console.warn( 'three-mesh-bvh: Multiple instances of three-mesh-bvh being imported.' );
+
+	} else {
+
+		window.__THREE_MESH_BVH__ = REVISION;
+
+	}
+
+}
 
 /**
  * @callback BoundsTraverseOrderCallback
@@ -1591,6 +1622,7 @@ class BVH {
 	constructor() {
 
 		this._roots = null;
+		this.studioBvh = undefined;
 		this.primitiveBuffer = null;
 		this.primitiveBufferStride = null;
 
@@ -1598,20 +1630,12 @@ class BVH {
 
 	init( options ) {
 
+		this.studioBvh = options.studioBvh;
+
 		options = {
 			...DEFAULT_OPTIONS,
 			...options,
 		};
-
-		if ( 'maxLeafSize' in options ) {
-
-			console.warn( 'BVH: "maxLeafSize" option has been deprecated. Use "targetLeafSize", instead.' );
-			options = {
-				...options,
-				targetLeafSize: options.maxLeafSize,
-			};
-
-		}
 
 		buildPackedTree( this, options );
 
@@ -1711,8 +1735,18 @@ class BVH {
 	 */
 	shiftPrimitiveOffsets( offset ) {
 
-		const indirectBuffer = this._indirectBuffer;
+		let indirectBuffer = this._indirectBuffer;
 		if ( indirectBuffer ) {
+
+			// expand the buffer if the shifted offsets don't fit in 16 bits
+			if ( indirectBuffer.BYTES_PER_ELEMENT === 2 && indirectBuffer.some( value => value + offset >= 2 ** 16 ) ) {
+
+				const BufferConstructor = indirectBuffer.buffer.constructor;
+				indirectBuffer = new Uint32Array( new BufferConstructor( 4 * indirectBuffer.length ) );
+				indirectBuffer.set( this._indirectBuffer );
+				this._indirectBuffer = indirectBuffer;
+
+			}
 
 			// the offsets are embedded in the indirect buffer
 			for ( let i = 0, l = indirectBuffer.length; i < l; i ++ ) {
@@ -1773,6 +1807,8 @@ class BVH {
 	 * rebuilding the BVH but produces a less optimal tree after large vertex deformations.
 	 */
 	refit( /* nodeIndices = null */ ) {
+
+		if ( this.studioBvh ) { this.studioBvh.refit( this ); return; }
 
 		// TODO: add support for "nodeIndices"
 		// if ( nodeIndices && Array.isArray( nodeIndices ) ) {
@@ -1969,39 +2005,62 @@ function isSharedArrayBufferSupported() {
 
 }
 
-function convertToBufferType( array, BufferConstructor ) {
+// Adds a value to every item in the array
+function offsetArray( array, offset ) {
 
-	if ( array === null ) {
+	for ( let i = 0, l = array.length; i < l; i ++ ) {
 
-		return array;
+		array[ i ] += offset;
 
-	} else if ( array.buffer ) {
+	}
 
-		const buffer = array.buffer;
-		if ( buffer.constructor === BufferConstructor ) {
+}
 
-			return array;
+// Returns a tightly packed copy of the attribute's array, pulling the components out of
+// the interleaved buffer if needed.
+function copyAttributeArray( attribute, BufferConstructor = ArrayBuffer, start = 0, count = attribute.count ) {
 
-		}
+	const { itemSize } = attribute;
+	const interleaved = attribute.isInterleavedBufferAttribute;
+	const source = interleaved ? attribute.data.array : attribute.array;
+	const stride = interleaved ? attribute.data.stride : itemSize;
+	const offset = start * stride + ( interleaved ? attribute.offset : 0 );
 
-		const ArrayConstructor = array.constructor;
-		const result = new ArrayConstructor( new BufferConstructor( buffer.byteLength ) );
-		result.set( array );
-		return result;
+	const length = count * itemSize;
+	const result = new source.constructor( new BufferConstructor( length * source.BYTES_PER_ELEMENT ) );
+	if ( stride === itemSize ) {
+
+		result.set( source.subarray( offset, offset + length ) );
 
 	} else {
 
-		if ( array.constructor === BufferConstructor ) {
+		for ( let i = 0; i < count; i ++ ) {
 
-			return array;
+			for ( let c = 0; c < itemSize; c ++ ) {
+
+				result[ i * itemSize + c ] = source[ i * stride + offset + c ];
+
+			}
 
 		}
 
-		const result = new BufferConstructor( array.byteLength );
-		new Uint8Array( result ).set( new Uint8Array( array ) );
-		return result;
+	}
+
+	return result;
+
+}
+
+// The same as "copyAttributeArray" except the array is not copied if it already uses the buffer type
+function convertAttributeArray( attribute, BufferConstructor = ArrayBuffer, start = 0, count = attribute.count ) {
+
+	const { array, itemSize } = attribute;
+	if ( ! attribute.isInterleavedBufferAttribute && array.buffer.constructor === BufferConstructor ) {
+
+		return array.subarray( start * itemSize, ( start + count ) * itemSize );
 
 	}
+
+	return copyAttributeArray( attribute, BufferConstructor, start, count );
 
 }
 
@@ -2197,6 +2256,21 @@ function generateIndirectBuffer( ranges, useSharedArrayBuffer ) {
 }
 
 /**
+ * Picks the split for a node during the build. Primitives whose center on "axis" is less than "pos" go
+ * to the left child. Returning an axis of -1 makes the node a leaf.
+ * @callback SplitStrategyCallback
+ * @param {Float32Array} nodeBounds - The node bounds in a min / max format.
+ * @param {Float32Array} centroidBounds - The bounds of the primitive centers in a min / max format.
+ * @param {Float32Array} primitiveBounds - Per primitive center and half extents for each axis. The primitive at
+ * "i" is stored at "( i - boundsOffset ) * 6", and the original primitive at "i" can be found through
+ * "bvh.primitiveBuffer".
+ * @param {number} offset - The first primitive in the node.
+ * @param {number} count - The number of primitives in the node.
+ * @param {number} boundsOffset - The first primitive in "primitiveBounds".
+ * @returns {{ axis: number, pos: number }}
+ */
+
+/**
  * Abstract base class for geometry-backed BVH implementations. Handles geometry
  * indexing, indirect mode, and bounding box initialization. Subclasses implement
  * primitive-specific bounds computation and raycasting via `writePrimitiveBounds`
@@ -2204,7 +2278,8 @@ function generateIndirectBuffer( ranges, useSharedArrayBuffer ) {
  *
  * @param {BufferGeometry} geometry
  * @param {Object} [options]
- * @param {number} [options.strategy=CENTER] - Split strategy: `CENTER`, `AVERAGE`, or `SAH`.
+ * @param {number|SplitStrategyCallback} [options.strategy=CENTER] - Split strategy: `CENTER`, `AVERAGE`, `SAH`, or a
+ * function that picks the split for each node. Functions can't be used with the worker builds.
  * @param {number} [options.maxDepth=40] - Maximum tree depth. Note that this can cause the target leaf size to not
  * be met if the tree is truncated.
  * @param {number} [options.targetLeafSize=10] - The target number of primitives per leaf node. Note that this is
@@ -3698,6 +3773,8 @@ OrientedBox.prototype.update = ( function () {
  * @function
  * @param {Box3} box
  * @returns {boolean}
+ * @note This function is designed for speed during BVH traversal rather than precision and may return
+ * true for boxes that are close but not intersecting.
  */
 OrientedBox.prototype.intersectsBox = ( function () {
 
@@ -3885,6 +3962,8 @@ OrientedBox.prototype.distanceToPoint = ( function () {
  * @param {Vector3} [target1]
  * @param {Vector3} [target2]
  * @returns {number}
+ * @note This function is designed for speed during BVH traversal rather than precision and may return
+ * 0 for boxes that are close but not intersecting.
  */
 OrientedBox.prototype.distanceToBox = ( function () {
 
@@ -3910,7 +3989,8 @@ OrientedBox.prototype.distanceToBox = ( function () {
 
 				box.getCenter( point2 );
 				this.closestPointToPoint( point2, point1 );
-				box.closestPointToPoint( point1, point2 );
+				// Box3 has no "closestPointToPoint" - "clampPoint" returns the closest point in the box
+				box.clampPoint( point1, point2 );
 
 				if ( target1 ) target1.copy( point1 );
 				if ( target2 ) target2.copy( point2 );
@@ -4139,8 +4219,8 @@ function closestPointToPoint(
 
 }
 
-const IS_GT_REVISION_169$1 = parseInt( REVISION ) >= 169;
-const IS_LT_REVISION_161$1 = parseInt( REVISION ) <= 161;
+const IS_GT_REVISION_169$1 = parseInt( REVISION$1 ) >= 169;
+const IS_LT_REVISION_161$1 = parseInt( REVISION$1 ) <= 161;
 
 // Ripped and modified From THREE.js Mesh raycast
 // https://github.com/mrdoob/three.js/blob/0aa87c999fe61e216c1133fba7a95772b503eddf/src/objects/Mesh.js#L115
@@ -6458,22 +6538,6 @@ class MeshBVH extends GeometryBVH {
 
 	}
 
-	constructor( geometry, options = {} ) {
-
-		if ( options.maxLeafTris ) {
-
-			console.warn( 'MeshBVH: "maxLeafTris" option has been deprecated. Use "targetLeafSize", instead.' );
-			options = {
-				...options,
-				targetLeafSize: options.maxLeafTris,
-			};
-
-		}
-
-		super( geometry, options );
-
-	}
-
 	/**
 	 * Adjusts all triangle offsets stored in the BVH by the given offset. This is useful when the
 	 * triangle data has been compacted or shifted in the geometry buffers (e.g. in `BatchedMesh`
@@ -6876,35 +6940,10 @@ class MeshBVH extends GeometryBVH {
 		const triangle1 = ExtendedTrianglePool.getPrimitive();
 		const indexAttr1 = this.geometry.index;
 		const positionAttr1 = this.geometry.attributes.position;
-		const assignTriangle1 = this.indirect ?
-			i1 => {
-
-
-				const ti = this.resolveTriangleIndex( i1 );
-				setTriangle( triangle1, ti * 3, indexAttr1, positionAttr1 );
-
-			} :
-			i1 => {
-
-				setTriangle( triangle1, i1 * 3, indexAttr1, positionAttr1 );
-
-			};
 
 		const triangle2 = ExtendedTrianglePool.getPrimitive();
 		const indexAttr2 = otherBvh.geometry.index;
 		const positionAttr2 = otherBvh.geometry.attributes.position;
-		const assignTriangle2 = otherBvh.indirect ?
-			i2 => {
-
-				const ti2 = otherBvh.resolveTriangleIndex( i2 );
-				setTriangle( triangle2, ti2 * 3, indexAttr2, positionAttr2 );
-
-			} :
-			i2 => {
-
-				setTriangle( triangle2, i2 * 3, indexAttr2, positionAttr2 );
-
-			};
 
 		// generate triangle callback if needed
 		if ( intersectsTriangles ) {
@@ -6919,7 +6958,8 @@ class MeshBVH extends GeometryBVH {
 
 				for ( let i2 = offset2, l2 = offset2 + count2; i2 < l2; i2 ++ ) {
 
-					assignTriangle2( i2 );
+					const ti2 = otherBvh.resolveTriangleIndex( i2 );
+					setTriangle( triangle2, ti2 * 3, indexAttr2, positionAttr2 );
 
 					triangle2.a.applyMatrix4( matrixToLocal );
 					triangle2.b.applyMatrix4( matrixToLocal );
@@ -6928,11 +6968,12 @@ class MeshBVH extends GeometryBVH {
 
 					for ( let i1 = offset1, l1 = offset1 + count1; i1 < l1; i1 ++ ) {
 
-						assignTriangle1( i1 );
+						const ti1 = this.resolveTriangleIndex( i1 );
+						setTriangle( triangle1, ti1 * 3, indexAttr1, positionAttr1 );
 
 						triangle1.needsUpdate = true;
 
-						if ( intersectsTriangles( triangle1, triangle2, i1, i2, depth1, nodeIndex1, depth2, nodeIndex2 ) ) {
+						if ( intersectsTriangles( triangle1, triangle2, ti1, ti2, depth1, nodeIndex1, depth2, nodeIndex2 ) ) {
 
 							return true;
 
@@ -7096,6 +7137,9 @@ class MeshBVH extends GeometryBVH {
 /** @import { BufferGeometry } from 'three' */
 /** @import { IntersectsBoundsCallback, IntersectsRangeCallback, BoundsTraverseOrderCallback } from './BVH.js' */
 
+// three.js r188 scales the raycast threshold by the largest world scale (mrdoob/three.js#35466)
+const IS_GT_REVISION_188$1 = parseInt( REVISION$1 ) >= 188;
+
 const _inverseMatrix$3 = /* @__PURE__ */ new Matrix4();
 const _ray$3 = /* @__PURE__ */ new Ray();
 const _linePool = /* @__PURE__ */ new PrimitivePool( () => new Line3() );
@@ -7135,12 +7179,10 @@ class LineSegmentsBVH extends GeometryBVH {
 		const posAttr = geometry.attributes.position;
 		const indexAttr = geometry.index;
 
-		// TODO: this may not be right for a LineLoop with a limited draw range / groups
-		const vertCount = indexAttr ? indexAttr.count : posAttr.count;
-
+		// TODO: this may not be right for a LineLoop with groups
 		const prim = indirectBuffer ? indirectBuffer[ i ] : i;
 		let i0 = prim * primitiveStride;
-		let i1 = ( i0 + 1 ) % vertCount;
+		let i1 = getSegmentEnd( this, i0 );
 		if ( indexAttr ) {
 
 			i0 = indexAttr.getX( i0 );
@@ -7200,7 +7242,10 @@ class LineSegmentsBVH extends GeometryBVH {
 		_ray$3.copy( raycaster.ray ).applyMatrix4( _inverseMatrix$3 );
 
 		const threshold = raycaster.params.Line.threshold;
-		const localThreshold = threshold / ( ( object.scale.x + object.scale.y + object.scale.z ) / 3 );
+		const scale = IS_GT_REVISION_188$1 ?
+			matrixWorld.getMaxScaleOnAxis() :
+			( object.scale.x + object.scale.y + object.scale.z ) / 3;
+		const localThreshold = threshold / scale;
 		const localThresholdSq = localThreshold * localThreshold;
 
 		let closestHit = null;
@@ -7321,6 +7366,18 @@ class LineLoopBVH extends LineSegmentsBVH {
 
 	}
 
+	init( options ) {
+
+		// the last segment of the loop closes back to the first vertex of the drawn range,
+		// like LineLoop.raycast
+		const { offset, count } = getFullPrimitiveRange( this.geometry, options.range, 1 );
+		this._loopStart = offset;
+		this._loopEnd = offset + count;
+
+		super.init( options );
+
+	}
+
 }
 
 /**
@@ -7334,8 +7391,9 @@ class LineBVH extends LineLoopBVH {
 
 	getRootRanges( ...args ) {
 
+		// a line has one fewer segment than vertices, but an empty range has none
 		const res = super.getRootRanges( ...args );
-		res.forEach( group => group.count -- );
+		res.forEach( group => group.count = Math.max( group.count - 1, 0 ) );
 		return res;
 
 	}
@@ -7355,13 +7413,12 @@ function iterateOverLines(
 	const { geometry, primitiveStride } = bvh;
 	const { index } = geometry;
 	const posAttr = geometry.attributes.position;
-	const vertCount = index ? index.count : posAttr.count;
 
 	for ( let i = offset, l = count + offset; i < l; i ++ ) {
 
 		const prim = bvh.resolvePrimitiveIndex( i );
 		let i0 = prim * primitiveStride;
-		let i1 = ( i0 + 1 ) % vertCount;
+		let i1 = getSegmentEnd( bvh, i0 );
 		if ( index ) {
 
 			i0 = index.getX( i0 );
@@ -7384,7 +7441,18 @@ function iterateOverLines(
 
 }
 
+// returns the vertex that ends the segment starting at "i0"
+function getSegmentEnd( bvh, i0 ) {
+
+	const i1 = i0 + 1;
+	return i1 === bvh._loopEnd ? bvh._loopStart : i1;
+
+}
+
 /** @import { IntersectsBoundsCallback, IntersectsRangeCallback, BoundsTraverseOrderCallback } from './BVH.js' */
+
+// three.js r188 scales the raycast threshold by the largest world scale (mrdoob/three.js#35466)
+const IS_GT_REVISION_188 = parseInt( REVISION$1 ) >= 188;
 
 const _inverseMatrix$2 = /* @__PURE__ */ new Matrix4();
 const _ray$2 = /* @__PURE__ */ new Ray();
@@ -7482,7 +7550,10 @@ class PointsBVH extends GeometryBVH {
 		_ray$2.copy( raycaster.ray ).applyMatrix4( _inverseMatrix$2 );
 
 		const threshold = raycaster.params.Points.threshold;
-		const localThreshold = threshold / ( ( object.scale.x + object.scale.y + object.scale.z ) / 3 );
+		const scale = IS_GT_REVISION_188 ?
+			matrixWorld.getMaxScaleOnAxis() :
+			( object.scale.x + object.scale.y + object.scale.z ) / 3;
+		const localThreshold = threshold / scale;
 		const localThresholdSq = localThreshold * localThreshold;
 
 		let closestHit = null;
@@ -7611,6 +7682,57 @@ function iterateOverPoints(
 	}
 
 	return false;
+
+}
+
+// Calls the callback with the id of every instance of an InstancedMesh or BatchedMesh, skipping deleted
+// BatchedMesh instances, or once with 0 for any other object.
+function forEachInstance( object, callback ) {
+
+	if ( object.isInstancedMesh ) {
+
+		for ( let i = 0, l = object.count; i < l; i ++ ) {
+
+			callback( i );
+
+		}
+
+	} else if ( object.isBatchedMesh ) {
+
+		const { instanceCount, maxInstanceCount } = object;
+		let foundInstances = 0;
+		for ( let i = 0; i < maxInstanceCount && foundInstances < instanceCount; i ++ ) {
+
+			if ( isInstanceActive( object, i ) ) {
+
+				callback( i );
+				foundInstances ++;
+
+			}
+
+		}
+
+	} else {
+
+		callback( 0 );
+
+	}
+
+}
+
+// TODO: it would be better to have a consistent way of querying whether an instance were active
+function isInstanceActive( object, instanceId ) {
+
+	try {
+
+		object.getVisibleAt( instanceId );
+		return true;
+
+	} catch {
+
+		return false;
+
+	}
 
 }
 
@@ -8127,43 +8249,14 @@ class ObjectBVH extends BVH {
 		let index = 0;
 		objects.forEach( ( object, i ) => {
 
-			if ( object.isInstancedMesh && includeInstances ) {
+			if ( includeInstances ) {
 
-				const count = object.count;
-				for ( let c = 0; c < count; c ++ ) {
+				forEachInstance( object, instance => {
 
-					target[ index ] = ( c << idBits ) | i;
+					target[ index ] = ( instance << idBits ) | i;
 					index ++;
 
-				}
-
-			} else if ( object.isBatchedMesh && includeInstances ) {
-
-				const { instanceCount, maxInstanceCount } = object;
-				let foundInstances = 0;
-				let iter = 0;
-
-				while ( foundInstances < instanceCount && iter < maxInstanceCount ) {
-
-					// TODO: it would be better to have a consistent way of querying whether an
-					// instance were active
-					try {
-
-						object.getVisibleAt( iter );
-
-						target[ index ] = ( iter << idBits ) | i;
-						foundInstances ++;
-						index ++;
-
-					} catch {
-
-						//
-
-					}
-
-					iter ++;
-
-				}
+				} );
 
 			} else {
 
@@ -8289,8 +8382,8 @@ const _localPoint = /* @__PURE__ */ new Vector3();
 const _vec = /* @__PURE__ */ new Vector3();
 const _axes = [ 'x', 'y', 'z' ];
 
-const IS_GT_REVISION_169 = parseInt( REVISION ) >= 169;
-const IS_LT_REVISION_161 = parseInt( REVISION ) <= 161;
+const IS_GT_REVISION_169 = parseInt( REVISION$1 ) >= 169;
+const IS_LT_REVISION_161 = parseInt( REVISION$1 ) <= 161;
 
 const _uvA = /* @__PURE__ */ new Vector2();
 const _uvB = /* @__PURE__ */ new Vector2();
@@ -9056,7 +9149,14 @@ class BVHHelper extends Group {
 		/** @type {number} */
 		this.instanceId = 0;
 
+		/**
+		 * When displaying an `ObjectBVH`, also display the BVHs of the objects it contains.
+		 * @type {boolean}
+		 */
+		this.displayChildBVHs = false;
+
 		this._roots = [];
+		this._childHelpers = [];
 
 		const edgeMaterial = new LineBasicMaterial( {
 			color: 0x00FF88,
@@ -9104,15 +9204,16 @@ class BVHHelper extends Group {
 
 			// get the bvh from a batchedMesh if not provided
 			// TODO: we should have an official way to get the geometry index cleanly
-			const drawInfo = mesh._drawInfo[ instanceId ];
-			if ( drawInfo ) {
+			const instanceInfo = ( mesh._drawInfo || mesh._instanceInfo )[ instanceId ];
+			if ( instanceInfo ) {
 
-				bvh = mesh.boundsTrees[ drawInfo.geometryIndex ] || bvh;
+				bvh = mesh.boundsTrees[ instanceInfo.geometryIndex ] || bvh;
 
 			}
 
 		}
 
+		// construct roots for each bvh group
 		const totalRoots = bvh ? bvh._roots.length : 0;
 		while ( this._roots.length > totalRoots ) {
 
@@ -9141,6 +9242,45 @@ class BVHHelper extends Group {
 			root.displayEdges = displayEdges;
 			root.material = displayEdges ? edgeMaterial : meshMaterial;
 			root.update();
+
+		}
+
+		// display the BVHs of the objects in an ObjectBVH with a helper per object or instance
+		// TODO: add a public way to access the composite ids of an ObjectBVH
+		const childHelpers = this._childHelpers;
+		const primitives = this.displayChildBVHs && bvh instanceof ObjectBVH ? bvh.primitiveBuffer : [];
+		const totalPrimitives = primitives.length;
+		while ( childHelpers.length > totalPrimitives ) {
+
+			const helper = childHelpers.pop();
+			helper._disposeGeometry();
+			this.remove( helper );
+
+		}
+
+		for ( let i = 0; i < totalPrimitives; i ++ ) {
+
+			const object = bvh.getObjectFromId( primitives[ i ] );
+			if ( i >= childHelpers.length ) {
+
+				// child helpers share this helper's materials
+				const helper = new BVHHelper( object, this.depth );
+				helper.edgeMaterial.dispose();
+				helper.meshMaterial.dispose();
+				helper.edgeMaterial = this.edgeMaterial;
+				helper.meshMaterial = this.meshMaterial;
+				this.add( helper );
+				childHelpers.push( helper );
+
+			}
+
+			const helper = childHelpers[ i ];
+			helper.mesh = object;
+			helper.instanceId = bvh.getInstanceFromId( primitives[ i ] );
+			helper.depth = this.depth;
+			helper.displayParents = this.displayParents;
+			helper.displayEdges = this.displayEdges;
+			helper.update();
 
 		}
 
@@ -9213,24 +9353,15 @@ class BVHHelper extends Group {
 
 		this.edgeMaterial.dispose();
 		this.meshMaterial.dispose();
-
-		const children = this.children;
-		for ( let i = 0, l = children.length; i < l; i ++ ) {
-
-			children[ i ].geometry.dispose();
-
-		}
+		this._disposeGeometry();
 
 	}
 
-}
+	// disposes the geometry of this helper and its child helpers, which share its materials
+	_disposeGeometry() {
 
-class MeshBVHHelper extends BVHHelper {
-
-	constructor( ...args ) {
-
-		console.warn( 'MeshBVHHelper: Class has been deprecated. Use BVHHelper instead.' );
-		super( ...args );
+		this._roots.forEach( root => root.geometry.dispose() );
+		this._childHelpers.forEach( helper => helper._disposeGeometry() );
 
 	}
 
@@ -9549,7 +9680,7 @@ function getJSONStructure( bvh ) {
 /** @import { Raycaster, Intersection } from 'three' */
 /** @import { GeometryBVH } from '../core/GeometryBVH.js' */
 
-const IS_REVISION_166 = parseInt( REVISION ) >= 166;
+const IS_REVISION_166 = parseInt( REVISION$1 ) >= 166;
 
 // TODO: how can we expand these raycast functions?
 const _raycastFunctions = {
@@ -11761,5 +11892,5 @@ const shaderIntersectFunction = `
 	${ bvh_ray_functions }
 `;
 
-export { AVERAGE, BVH, BVHHelper, BVHShaderGLSL, CENTER, CONTAINED, ExtendedTriangle, FloatVertexAttributeTexture, GeometryBVH, INTERSECTED, IntVertexAttributeTexture, LineBVH, LineLoopBVH, LineSegmentsBVH, MeshBVH, MeshBVHHelper, MeshBVHUniformStruct, NOT_INTERSECTED, ObjectBVH, OrientedBox, PointsBVH, SAH, SKIP_GENERATION, STOP_TRAVERSAL, SkinnedMeshBVH, StaticGeometryGenerator, UIntVertexAttributeTexture, VertexAttributeTexture, acceleratedRaycast, computeBatchedBoundsTree, computeBoundsTree, disposeBatchedBoundsTree, disposeBoundsTree, estimateMemoryInBytes, generateIndirectBuffer, getBVHExtremes, getJSONStructure, getTriangleHitPointInfo, shaderDistanceFunction, shaderIntersectFunction, shaderStructs, validateBounds };
+export { AVERAGE, BVH, BVHHelper, BVHShaderGLSL, CENTER, CONTAINED, ExtendedTriangle, FloatVertexAttributeTexture, GeometryBVH, INTERSECTED, IntVertexAttributeTexture, LineBVH, LineLoopBVH, LineSegmentsBVH, MeshBVH, MeshBVHUniformStruct, NOT_INTERSECTED, ObjectBVH, OrientedBox, PointsBVH, REVISION, SAH, SKIP_GENERATION, STOP_TRAVERSAL, SkinnedMeshBVH, StaticGeometryGenerator, UIntVertexAttributeTexture, VertexAttributeTexture, acceleratedRaycast, computeBatchedBoundsTree, computeBoundsTree, disposeBatchedBoundsTree, disposeBoundsTree, estimateMemoryInBytes, generateIndirectBuffer, getBVHExtremes, getJSONStructure, getTriangleHitPointInfo, shaderDistanceFunction, shaderIntersectFunction, shaderStructs, validateBounds };
 //# sourceMappingURL=index.module.js.map

@@ -1,18 +1,21 @@
 /** @import { BufferGeometry } from 'three' */
-import { Box3, BufferAttribute } from 'three';
+import { Box3 } from 'three';
 import { MeshBVH } from '../core/MeshBVH.js';
 import { WorkerBase } from './utils/WorkerBase.js';
-import { convertToBufferType, isSharedArrayBufferSupported } from '../utils/BufferUtils.js';
+import { copyRange } from './utils/rangeUtils.js';
+import { isSharedArrayBufferSupported, offsetArray } from '../utils/BufferUtils.js';
 import { GenerateMeshBVHWorker } from './GenerateMeshBVHWorker.js';
 import { ensureIndex } from '../core/build/geometryUtils.js';
+import { DEFAULT_OPTIONS } from '../core/Constants.js';
+
+let _fallbackUrl = null;
 
 const DEFAULT_WORKER_COUNT = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 4;
 class _ParallelMeshBVHWorker extends WorkerBase {
 
 	constructor() {
 
-		const worker = new Worker( new URL( './parallelMeshBVH.worker.js', import.meta.url ), { type: 'module' } );
-		super( worker );
+		super();
 
 		this.name = 'ParallelMeshBVHWorker';
 
@@ -30,7 +33,46 @@ class _ParallelMeshBVHWorker extends WorkerBase {
 
 	}
 
+	getWorker() {
+
+		return new Worker( new URL( './parallelMeshBVH.worker.js', import.meta.url ), { type: 'module' } );
+
+	}
+
+	async getFallbackWorker() {
+
+		// load the bundled script through a blob url so it works from another origin
+		_fallbackUrl = _fallbackUrl || fetch( new URL( './parallelMeshBVH.bundled.worker.js', import.meta.url ) )
+			.then( response => {
+
+				if ( ! response.ok ) {
+
+					throw new Error( 'ParallelMeshBVHWorker: Could not load the bundled worker.' );
+
+				}
+
+				return response.blob();
+
+			} )
+			.then( blob => URL.createObjectURL( blob ) )
+			.catch( error => {
+
+				// allow a later worker to retry
+				_fallbackUrl = null;
+				throw error;
+
+			} );
+
+		return new Worker( await _fallbackUrl );
+
+	}
+
 	runTask( worker, geometry, options = {} ) {
+
+		options = {
+			...DEFAULT_OPTIONS,
+			...options,
+		};
 
 		return new Promise( ( resolve, reject ) => {
 
@@ -40,14 +82,9 @@ class _ParallelMeshBVHWorker extends WorkerBase {
 
 			}
 
-			if (
-				geometry.getAttribute( 'position' ).isInterleavedBufferAttribute ||
-				geometry.index && geometry.index.isInterleavedBufferAttribute
-			) {
-
-				throw new Error( 'ParallelMeshBVHWorker: InterleavedBufferAttribute are not supported for the geometry attributes.' );
-
-			}
+			// the position is only read so it's shared if possible, while the index is always copied
+			// since non-indirect builds reorder it
+			const { index, position, indexStart, vertexStart } = copyRange( geometry, options.range, SharedArrayBuffer );
 
 			worker.onerror = e => {
 
@@ -66,32 +103,19 @@ class _ParallelMeshBVHWorker extends WorkerBase {
 
 				} else if ( data.serialized ) {
 
-					const { serialized, position } = data;
+					const { serialized } = data;
 					const bvh = MeshBVH.deserialize( serialized, geometry, { setIndex: false } );
-					const boundsOptions = {
-						setBoundingBox: true,
-						...options,
-					};
+					bvh.shiftPrimitiveOffsets( indexStart / 3 );
 
-					// we need to replace the arrays because they're neutered entirely by the
-					// webworker transfer.
-					geometry.attributes.position.array = position;
-					if ( serialized.index ) {
+					if ( serialized.index && ! bvh.indirect ) {
 
-						if ( geometry.index ) {
-
-							geometry.index.array = serialized.index;
-
-						} else {
-
-							const newIndex = new BufferAttribute( serialized.index, 1, false );
-							geometry.setIndex( newIndex );
-
-						}
+						// the build reordered a copy of the index so write it back
+						offsetArray( serialized.index, vertexStart );
+						geometry.index.array.set( serialized.index, indexStart );
 
 					}
 
-					if ( boundsOptions.setBoundingBox ) {
+					if ( options.setBoundingBox ) {
 
 						geometry.boundingBox = bvh.getBoundingBox( new Box3() );
 
@@ -114,19 +138,19 @@ class _ParallelMeshBVHWorker extends WorkerBase {
 
 			};
 
-			const index = geometry.index ? geometry.index.array : null;
-			const position = geometry.attributes.position.array;
 			worker.postMessage( {
 
 				operation: 'BUILD_BVH',
 				maxWorkerCount: this.maxWorkerCount,
-				index: convertToBufferType( index, SharedArrayBuffer ),
-				position: convertToBufferType( position, SharedArrayBuffer ),
+				index,
+				position,
+				normalized: geometry.attributes.position.normalized,
 				options: {
 					...options,
+					range: null,
 					onProgress: null,
 					includedProgressCallback: Boolean( options.onProgress ),
-					groups: [ ...geometry.groups ],
+					groups: geometry.groups.map( group => ( { ...group, start: group.start - indexStart } ) ),
 				},
 
 			} );
@@ -141,10 +165,16 @@ class _ParallelMeshBVHWorker extends WorkerBase {
  * A drop-in replacement for `GenerateMeshBVHWorker` that distributes BVH construction across
  * multiple Web Workers in parallel for faster builds on large geometry. Requires
  * `SharedArrayBuffer` support (cross-origin isolated context). Falls back to a single-threaded
- * `GenerateMeshBVHWorker` automatically if `SharedArrayBuffer` is unavailable.
+ * `GenerateMeshBVHWorker` automatically if `SharedArrayBuffer` is unavailable. A parallel build
+ * shares the position array if it already uses a `SharedArrayBuffer` and copies it otherwise.
+ * The index is always copied and written back to the original array when the build finishes.
+ * `transferBuffers` only applies to the fallback.
  *
  * Exposes the same API as `GenerateMeshBVHWorker`: `generate`, `dispose`, `running`, and
  * `maxWorkerCount`.
+ *
+ * @note With a `range`, only its triangles and the vertices they span are copied, so separate
+ * ranges of one geometry can be built at the same time. The ranges must not overlap.
  */
 export class ParallelMeshBVHWorker {
 

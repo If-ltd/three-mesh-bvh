@@ -7,6 +7,7 @@ describe.skipIf( ! process.env.BVH_WEBGPU_TESTS )( 'WebGPU shapecast', () => {
 
 	let browser, page, server;
 	const errors = [];
+	const warnings = [];
 
 	beforeAll( async () => {
 
@@ -18,6 +19,7 @@ describe.skipIf( ! process.env.BVH_WEBGPU_TESTS )( 'WebGPU shapecast', () => {
 		page.on( 'console', message => {
 
 			if ( message.type() === 'error' ) errors.push( message.text() );
+			if ( message.type() === 'warn' ) warnings.push( message.text() );
 
 		} );
 		await page.goto( `http://localhost:${ server.httpServer.address().port }/test/webgpu/shapecast.html` );
@@ -76,10 +78,82 @@ describe.skipIf( ! process.env.BVH_WEBGPU_TESTS )( 'WebGPU shapecast', () => {
 
 	} );
 
+	it( 'skips an object when transformShapeFn returns false', async () => {
+
+		const full = await page.evaluate( () => window.testShapecast( true, true, 0 ) );
+		const result = await page.evaluate( () => window.testShapecast( true, true, 0, 0 ) );
+		expect( result ).toEqual( [ 1, full[ 1 ] / 2, 1, 1, 0 ] );
+
+	} );
+
 	it( 'supports closest-hit and any-hit together, transforms, misses, and exclusive maxDist', async () => {
 
 		const result = await page.evaluate( () => window.testRays() );
 		expect( result ).toEqual( [ 1, 1, 300, 0, 0, 1, 0, 0, 1, 3 ] );
+		expect( errors ).toEqual( [] );
+
+	} );
+
+	it( 'reads vertices packed without padding through getVertex, getVertexPosition, sampleTrianglePoint and raycasts', async () => {
+
+		const { values, expected } = await page.evaluate( () => window.testGetVertex() );
+		expect( values ).toEqual( expected );
+		expect( errors ).toEqual( [] );
+
+	} );
+
+	it( 'unpacks "oct16" normals and tangents, "2x16float" uvs and "4x16float" colors through getVertex', async () => {
+
+		const { values, expected, count, hitDistance } = await page.evaluate( () => window.testPackedAttributes() );
+		let maxAngle = 0;
+		for ( let i = 0; i < count; i ++ ) {
+
+			for ( const k of [ 0, 4 ] ) {
+
+				const o = i * 14 + k;
+				const a = values.slice( o, o + 3 );
+				const b = expected.slice( o, o + 3 );
+				const dot = ( a[ 0 ] * b[ 0 ] + a[ 1 ] * b[ 1 ] + a[ 2 ] * b[ 2 ] ) / Math.hypot( ...a ) / Math.hypot( ...b );
+				maxAngle = Math.max( maxAngle, Math.acos( Math.min( dot, 1 ) ) );
+				expect( values[ o + 3 ] ).toBe( expected[ o + 3 ] );
+
+			}
+
+			expect( values.slice( i * 14 + 8, i * 14 + 14 ) ).toEqual( expected.slice( i * 14 + 8, i * 14 + 14 ) );
+
+		}
+
+		// the 16 / 15 bit octahedral encoding is accurate to about 1e-4 radians
+		expect( maxAngle ).toBeLessThan( 2e-4 );
+		expect( values[ count * 14 ] ).toBeCloseTo( hitDistance, 5 );
+		expect( errors ).toEqual( [] );
+
+	} );
+
+	it( 'reads the triangles of an indexed and a non-indexed geometry in one scene through getTriangleIndices', async () => {
+
+		const { triangles, expectedTriangles, hits } = await page.evaluate( () => window.testTriangleIndices() );
+		expect( triangles ).toEqual( expectedTriangles );
+
+		// the unit box's front face is at z = 0.5, the size 2 box's at z = 1
+		const [ distA, matchA, xA, zA, distB, matchB, xB, zB ] = hits;
+		expect( distA ).toBeCloseTo( 4.5, 5 );
+		expect( distB ).toBeCloseTo( 4, 5 );
+		expect( [ matchA, xA, zA, matchB, xB, zB ] ).toEqual( [ 1, 0.5, 0.5, 1, 1, 1 ] );
+		expect( errors ).toEqual( [] );
+
+	} );
+
+	it.each( [ false, true ] )( 'builds precise camera rays far from the origin (orthographic: %s)', async orthographic => {
+
+		// one pixel of a 1080p, 60 degree view is ~1e-3 radians
+		const { direction, origin, maxDist } = await page.evaluate( o => window.testCameraRay( o ), orthographic );
+		expect( direction ).toBeLessThan( 1e-5 );
+
+		// f32 spacing is ~1e-3 at 1e4 units. maxDist is limited by the f32 inverse projection, not
+		// this function: ~0.8% for this near / far, and it grows with far / near
+		expect( origin ).toBeLessThan( 2e-3 );
+		expect( maxDist ).toBeLessThan( 2e-2 );
 		expect( errors ).toEqual( [] );
 
 	} );

@@ -1,4 +1,3 @@
-import { pipelineWgslTagFn } from '../nodes/WGSLTagFnNode.js';
 /** @import { BVHComputeData } from '../BVHComputeData.js' */
 import { wgslTagFn } from '../nodes/WGSLTagFnNode.js';
 
@@ -13,7 +12,7 @@ import { wgslTagFn } from '../nodes/WGSLTagFnNode.js';
  */
 export function getSampleTrianglePointFn( bvhData ) {
 
-	const { storage, structs } = bvhData;
+	const { fns, structs } = bvhData;
 
 	const interpolateBody = structs
 		.attributes
@@ -24,14 +23,14 @@ export function getSampleTrianglePointFn( bvhData ) {
 
 		} ).join( '\n' );
 
-	return pipelineWgslTagFn(27)`
+	return wgslTagFn/* wgsl */`
 		// fn
-		fn bvh_sampleTrianglePoint( barycoord: vec3f, indices: vec3u ) -> ${ structs.attributes } {
+		fn bvh_sampleTrianglePoint( barycoord: vec3f, indices: vec3u, attributesOffset: u32 ) -> ${ structs.attributes } {
 
 			var result: ${ structs.attributes };
-			var a0 = ${ storage.attributes }[ indices.x ];
-			var a1 = ${ storage.attributes }[ indices.y ];
-			var a2 = ${ storage.attributes }[ indices.z ];
+			var a0 = ${ fns.getVertex }( indices.x, attributesOffset );
+			var a1 = ${ fns.getVertex }( indices.y, attributesOffset );
+			var a2 = ${ fns.getVertex }( indices.z, attributesOffset );
 			${ interpolateBody }
 			return result;
 

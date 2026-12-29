@@ -1,4 +1,3 @@
-import { pipelineWgslTagFn } from '../nodes/WGSLTagFnNode.js';
 /** @import { BVHComputeData } from '../BVHComputeData.js' */
 import { float } from 'three/tsl';
 import { wgslTagFn } from '../nodes/WGSLTagFnNode.js';
@@ -17,7 +16,8 @@ import { rayBoundsDistance } from './rayShapecastUtils.js';
 export function getRaycastFirstHitFn( bvhData ) {
 
 	// these are proxy nodes, so they can be referenced before the storage buffers exist
-	const { index, attributes, transforms } = bvhData.storage;
+	const { objects } = bvhData.storage;
+	const { getTriangleIndices, getVertexPosition } = bvhData.fns;
 
 	const scratchRayScalar = float( 1.0 ).toVar( 'bvh_rayScalar' );
 
@@ -26,14 +26,14 @@ export function getRaycastFirstHitFn( bvhData ) {
 		shapeStruct: rayStruct,
 		resultStruct: rayIntersectionResultStruct,
 
-		boundsOrderFn: pipelineWgslTagFn(21)`
+		boundsOrderFn: wgslTagFn/* wgsl */`
 			fn getBoundsOrder( ray: ${ rayStruct }, splitAxis: u32, node: ${ bvhNodeStruct } ) -> bool {
 
 				return ray.direction[ splitAxis ] >= 0.0;
 
 			}
 		`,
-		intersectsBoundsFn: pipelineWgslTagFn(22)`
+		intersectsBoundsFn: wgslTagFn/* wgsl */`
 			fn rayIntersectsBounds( ray: ${ rayStruct }, bounds: ${ bvhNodeBoundsStruct }, result: ptr<function, ${ rayIntersectionResultStruct }> ) -> u32 {
 
 				let dist = ${ rayBoundsDistance }( ray, bounds ) * ${ scratchRayScalar };
@@ -58,19 +58,16 @@ export function getRaycastFirstHitFn( bvhData ) {
 			}
 
 		`,
-		intersectRangeFn: pipelineWgslTagFn(23)`
-			fn intersectRange( ray: ${ rayStruct }, offset: u32, count: u32, result: ptr<function, ${ rayIntersectionResultStruct }> ) -> bool {
+		intersectRangeFn: wgslTagFn/* wgsl */`
+			fn intersectRange( ray: ${ rayStruct }, offset: u32, count: u32, indexOffset: u32, attributesOffset: u32, result: ptr<function, ${ rayIntersectionResultStruct }> ) -> bool {
 
 				var didHit = false;
 				for ( var ti = offset; ti < offset + count; ti = ti + 1u ) {
 
-					let i0 = ${ index }[ ti * 3u ];
-					let i1 = ${ index }[ ti * 3u + 1u ];
-					let i2 = ${ index }[ ti * 3u + 2u ];
-
-					let a = ${ attributes }[ i0 ].position.xyz;
-					let b = ${ attributes }[ i1 ].position.xyz;
-					let c = ${ attributes }[ i2 ].position.xyz;
+					let indices = ${ getTriangleIndices }( ti, indexOffset );
+					let a = ${ getVertexPosition }( indices.x, attributesOffset );
+					let b = ${ getVertexPosition }( indices.y, attributesOffset );
+					let c = ${ getVertexPosition }( indices.z, attributesOffset );
 
 					var triResult = ${ intersectRayTriangle }( ray, a, b, c, 0.0 );
 					triResult.dist *= ${ scratchRayScalar };
@@ -81,7 +78,7 @@ export function getRaycastFirstHitFn( bvhData ) {
 						result.normal = triResult.normal;
 						result.side = triResult.side;
 						result.barycoord = triResult.barycoord;
-						result.indices = vec4u( i0, i1, i2, ti );
+						result.indices = vec4u( indices, ti );
 
 						didHit = true;
 
@@ -93,29 +90,30 @@ export function getRaycastFirstHitFn( bvhData ) {
 
 			}
 		`,
-		transformShapeFn: pipelineWgslTagFn(24)`
-			fn transformRay( ray: ptr<function, ${ rayStruct }>, objectIndex: u32 ) -> void {
+		transformShapeFn: wgslTagFn/* wgsl */`
+			fn transformRay( ray: ptr<function, ${ rayStruct }>, objectIndex: u32 ) -> bool {
 
-				let toLocal = ${ transforms }[ objectIndex ].inverseMatrixWorld;
+				let toLocal = ${ objects }[ objectIndex ].inverseMatrixWorld;
 				ray.origin = ( toLocal * vec4f( ray.origin, 1.0 ) ).xyz;
 				ray.direction = ( toLocal * vec4f( ray.direction, 0.0 ) ).xyz;
 
 				let len = length( ray.direction );
 				ray.direction /= len;
 				${ scratchRayScalar } = 1.0 / len;
+				return true;
 
 			}
 		`,
-		transformResultFn: pipelineWgslTagFn(25)`
+		transformResultFn: wgslTagFn/* wgsl */`
 			fn transformResult( hit: ptr<function, ${ rayIntersectionResultStruct }>, objectIndex: u32 ) -> void {
 
-				let toLocal = ${ transforms }[ objectIndex ].inverseMatrixWorld;
+				let toLocal = ${ objects }[ objectIndex ].inverseMatrixWorld;
 				hit.normal = normalize( ( transpose( toLocal ) * vec4f( hit.normal, 0.0 ) ).xyz );
 				hit.objectIndex = objectIndex;
 
 			}
 		`,
-		resetShapeFn: pipelineWgslTagFn(26)`
+		resetShapeFn: wgslTagFn/* wgsl */`
 			fn resetRayScalar( objectIndex: u32 ) -> void {
 
 				${ scratchRayScalar } = 1.0;

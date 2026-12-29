@@ -117,7 +117,7 @@ geom.computeBoundsTree();
 // Or generate BatchedMesh and associated BVHs
 const batchedMesh = new THREE.BatchedMesh( ... );
 const geomId = batchedMesh.addGeometry( geom );
-const instId = batchedMesh.addGeometry( geom );
+const instId = batchedMesh.addInstance( geomId );
 
 // Generate bounds tree for sub geometry
 batchedMesh.computeBoundsTree( geomId );
@@ -202,7 +202,7 @@ const hit = bvh.raycastFirst( raycaster.ray );
 
 // results are returned in local spac, as well, so they must be transformed into
 // world space if needed.
-hit.point.applyMatrixWorld( mesh.matrixWorld );
+hit.point.applyMatrix4( mesh.matrixWorld );
 
 // spherecasting
 // ensure the sphere is in the local space of the geometry being cast against
@@ -213,7 +213,7 @@ const intersects = bvh.intersectsSphere( sphere );
 ## Serialization and Deserialization
 
 ```js
-const geometry = new KnotGeometry( 1, 0.5, 40, 10 );
+const geometry = new THREE.TorusKnotGeometry( 1, 0.5, 40, 10 );
 const bvh = new MeshBVH( geometry );
 const serialized = MeshBVH.serialize( bvh );
 
@@ -225,14 +225,14 @@ geometry.boundsTree = deserializedBVH;
 
 ## Asynchronous Generation
 
-_NOTE WebWorker syntax is inconsistently supported across bundlers and sometimes not supported at all so the GenerateMeshBVHWorker class is exported separately via `three-mesh-bvh/worker` subpath. If needed the code from `src/worker` can be copied and modified to accommodate a particular build process._
+_NOTE WebWorker syntax is inconsistently supported across bundlers and sometimes not supported at all so the GenerateMeshBVHWorker class is exported separately via `three-mesh-bvh/worker` subpath. If needed the code from `src/workers` can be copied and modified to accommodate a particular build process._
 
 ```js
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
 
 // ...
 
-const geometry = new KnotGeometry( 1, 0.5, 40, 10 );
+const geometry = new THREE.TorusKnotGeometry( 1, 0.5, 40, 10 );
 const worker = new GenerateMeshBVHWorker();
 worker.generate( geometry ).then( bvh => {
 
@@ -241,14 +241,16 @@ worker.generate( geometry ).then( bvh => {
 } );
 ```
 
-_Parallel BVH generation is also supported using "ParallelMeshBVHWorker", which requires support for SharedArrayBuffer. If SharedArrayBuffer is not available it falls back to "GenerateMeshBVHWorker". It is recommended that geometry passed to this function have `position` and `index` with SharedArrayBuffer arrays, otherwise buffer copies must be made._
+_If the worker module fails to load, such as when three-mesh-bvh is loaded from a CDN on another origin or when the worker can't resolve the "three" import because workers don't use the page's import map, a pre-bundled copy of the worker with three.js included is loaded through a blob url instead._
+
+_Parallel BVH generation is also supported using "ParallelMeshBVHWorker", which requires support for SharedArrayBuffer. If SharedArrayBuffer is not available it falls back to "GenerateMeshBVHWorker". It is recommended that geometry passed to this function have a `position` with a SharedArrayBuffer array, otherwise a copy must be made. The `index` is always copied._
 
 ```js
 import { ParallelMeshBVHWorker } from 'three-mesh-bvh/worker';
 
 // ...
 
-const geometry = new KnotGeometry( 1, 0.5, 40, 10 );
+const geometry = new THREE.TorusKnotGeometry( 1, 0.5, 40, 10 );
 const worker = new ParallelMeshBVHWorker();
 worker.generate( geometry ).then( bvh => {
 
@@ -272,7 +274,7 @@ The same documentation is also available as markdown in [API.md](./API.md) and, 
 - When querying the MeshBVH directly all shapes and geometry are expected to be specified in the local frame of the BVH. When using three.js' built in raycasting system all results are implicitly transformed into world coordinates.
 - A bounds tree can be generated for either an indexed or non-indexed `BufferGeometry`, but an index will
   be produced and retained as a side effect of the construction unless the "indirect" option is used.
-- The bounds hierarchy is _not_ dynamic, so geometry that uses morph targets or skinning cannot be used. Though if vertex positions are modified directly the [refit](#refit) function can be used to adjust the bounds tree.
+- The bounds hierarchy is _not_ dynamic, so geometry that uses morph targets or skinning cannot be used. Though if vertex positions are modified directly the [refit](./API.md#refit-1) function can be used to adjust the bounds tree.
 - If the geometry is changed then a new bounds tree will need to be generated or refit.
 - [InterleavedBufferAttributes](https://threejs.org/docs/#api/en/core/InterleavedBufferAttribute) are not supported with the geometry index buffer attribute.
 - A separate bounds tree root is generated for each [geometry group](https://threejs.org/docs/#api/en/objects/Group), which could result in less than optimal raycast performance on geometry with lots of groups. Triangles excluded from these groups are not included in the BVH.
@@ -285,10 +287,3 @@ To run the examples locally:
 - Then visit `localhost:5173/<demo-name>.html`
 
 Where `<demo-name>` is the name of the HTML file from `example` folder.
-
-
-# Used and Supported by
-
-<a href="https://www.threekit.com/" title="threekit"><img src="https://user-images.githubusercontent.com/734200/162633617-aad48fd1-931e-4e5e-8811-c29e799ee95a.png" width="20%"/></a><a href="https://matterport.com/" title="matterport"><img src="https://user-images.githubusercontent.com/734200/162633614-27f7f1e5-7f3c-4c55-99da-de0e7636dbcf.png" width="20%"/></a><a href="https://www.flux.ai/" title="flux"><img src="https://user-images.githubusercontent.com/734200/162633622-ed1e80b2-ee3b-4998-872c-a690d7b86eaf.png" width="20%"/></a><a href="https://www.resonai.com/" title="resonai"><img src="https://user-images.githubusercontent.com/734200/162694304-57be0ef3-a2d4-4af7-b3e0-6626cbef97a0.png" width="20%"/></a><a href="https://www.sitescape.ai/" title="sitescape"><img src="https://user-images.githubusercontent.com/734200/162633616-2649b441-dca8-490c-891f-f433aad24172.png" width="20%"/></a><a href="https://ifcjs.github.io/info/" title="ifc.js"><img src="https://user-images.githubusercontent.com/734200/162633613-1fa05098-0610-4e93-936a-ea12bcdc62e3.png" width="20%"/></a><a href="https://utsubo.co/" title="utsubo"><img src="https://user-images.githubusercontent.com/734200/162633619-fb6404c0-3a7d-40b2-8e9a-2014d904146c.png" width="20%"/></a><a href="https://github.com/phoenixbf/aton" title="aton"><img src="https://user-images.githubusercontent.com/734200/162633621-d0b49f47-5520-48da-a1fd-1d1fa88459a6.png" width="20%"/></a><a href="https://polygonjs.com/" title="polygonjs"><img src="https://user-images.githubusercontent.com/734200/162633615-b6d136e1-1580-4230-a3e9-2dfbcf8923d1.png" width="20%"/></a><a href="https://vartiste.xyz/" title="vartiste"><img src="https://user-images.githubusercontent.com/734200/162633620-e95f446f-af5d-4579-8ab5-2eeaf00b37ad.png" width="20%"/></a>
-
-...and more!

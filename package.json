@@ -1,6 +1,6 @@
 {
   "name": "three-mesh-bvh",
-  "version": "0.9.18+moda.2",
+  "version": "0.10.1+moda.1",
   "description": "A BVH implementation to speed up raycasting against three.js meshes.",
   "module": "src/index.js",
   "main": "build/index.umd.cjs",
@@ -11,7 +11,8 @@
     },
     "./worker": "./src/workers/index.js",
     "./webgpu": "./src/webgpu/index.js",
-    "./src/*": "./src/*"
+    "./src/*": "./src/*",
+    "./studio": "./src/studio/index.js"
   },
   "type": "module",
   "types": "src/index.d.ts",
@@ -24,7 +25,7 @@
     "test": "npm run build-silent && vitest run",
     "lint": "eslint . && tsc --noEmit",
     "benchmark": "npm run build-silent && node benchmark/run-benchmark.js",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "rollup -c rollup-templating.config.js --environment RELEASE && rollup -c"
   },
   "files": [
     "src/*",
@@ -65,6 +66,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
+    "@rollup/plugin-node-resolve": "^16.0.3",
+    "@rollup/plugin-terser": "^1.0.2",
     "@types/node": "^24.3.1",
     "@types/three": "^0.185.0",
     "@vitest/browser": "^4.0.14",
@@ -73,7 +76,7 @@
     "eslint": "^9.0.0",
     "eslint-config-mdcs": "^5.0.0",
     "eslint-plugin-jsdoc": "^50.8.0",
-    "glob": "^10.3.3",
+    "glob": "^14.0.6",
     "globals": "^16.5.0",
     "jsdoc": "^4.0.5",
     "jsdom": "^26.0.0",

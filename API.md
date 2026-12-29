@@ -61,6 +61,14 @@ CONTAINED: number
 
 Indicate the shape entirely contains the given bounding box.
 
+### STOP_TRAVERSAL
+
+```js
+STOP_TRAVERSAL: number
+```
+
+Indicates the shape intersected the given range and the traversal should stop.
+
 ## Shader and Texture Packing API
 
 ### bvh_ray_functions
@@ -121,6 +129,7 @@ methods. Subclasses implement primitive-specific logic by overriding `writePrimi
 and related internal methods.
 
 
+
 ### .shiftPrimitiveOffsets
 
 ```js
@@ -129,6 +138,7 @@ shiftPrimitiveOffsets( offset: number ): void
 
 Adjusts all primitive offsets stored in the BVH leaf nodes by the given value. Useful when
 geometry buffers have been shifted or compacted (e.g. when merging geometries).
+
 
 
 ### .traverse
@@ -144,6 +154,7 @@ For internal nodes it receives `( depth, isLeaf, boundingData, splitAxis )` and 
 return `true` to stop descending into that node's children.
 
 
+
 ### .refit
 
 ```js
@@ -154,13 +165,18 @@ Refits all BVH node bounds to reflect the current primitive positions. Faster th
 rebuilding the BVH but produces a less optimal tree after large vertex deformations.
 
 
+
 ### .getBoundingBox
 
 ```js
-getBoundingBox( target: Box3 ): Box3
+getBoundingBox(
+	// Target box to write the result into.
+	target: Box3
+): Box3
 ```
 
 Computes the axis-aligned bounding box of all primitives in the BVH.
+
 
 
 ### .shapecast
@@ -197,6 +213,7 @@ depth-first; `boundsTraverseOrder` controls which child is visited first. Return
 primitives in that subtree immediately.
 
 
+
 ### .bvhcast
 
 ```js
@@ -223,6 +240,7 @@ Simultaneously traverses two BVH structures to find intersecting primitive pairs
 alternating descent. `matrixToLocal` transforms `otherBvh` into the local space of this BVH.
 
 
+
 ## GeometryBVH
 
 _extends [`BVH`](#bvh)_
@@ -231,6 +249,7 @@ Abstract base class for geometry-backed BVH implementations. Handles geometry
 indexing, indirect mode, and bounding box initialization. Subclasses implement
 primitive-specific bounds computation and raycasting via `writePrimitiveBounds`
 and `raycastObject3D`.
+
 
 
 ### .indirect
@@ -242,6 +261,7 @@ readonly indirect: boolean
 Whether the BVH was built in indirect mode.
 
 
+
 ### .geometry
 
 ```js
@@ -251,14 +271,17 @@ readonly geometry: BufferGeometry
 The geometry this BVH was built from.
 
 
+
 ### .constructor
 
 ```js
 constructor(
 	geometry: BufferGeometry,
 	{
-		// Split strategy: `CENTER`, `AVERAGE`, or `SAH`.
-		strategy = CENTER: number,
+		// Split strategy: `CENTER`, `AVERAGE`, `SAH`, or a function
+		// that picks the split for each node. Functions can't be used
+		// with the worker builds.
+		strategy = CENTER: number | ( nodeBounds: Float32Array, centroidBounds: Float32Array, primitiveBounds: Float32Array, offset: number, count: number, boundsOffset: number ) => Object,
 
 		// Maximum tree depth. Note that this can cause the target leaf
 		// size to not be met if the tree is truncated.
@@ -299,6 +322,7 @@ BVH for `THREE.LineSegments` geometries. Each BVH primitive represents one line 
 (two consecutive vertices).
 
 
+
 ### .shapecast
 
 ```js
@@ -336,6 +360,7 @@ Performs a spatial query against the BVH. Extends the base `shapecast` with an
 `intersectsLine` callback that is called once per line segment primitive in leaf nodes.
 
 
+
 ## LineLoopBVH
 
 _extends [`LineSegmentsBVH`](#linesegmentsbvh)_
@@ -344,10 +369,17 @@ BVH for `THREE.LineLoop` geometries. Forces indirect mode since the loop structu
 requires that the index buffer remain unmodified.
 
 
+
 ### .constructor
 
 ```js
-constructor( geometry: BufferGeometry, options: Object )
+constructor(
+	geometry: BufferGeometry,
+
+	// Same options as GeometryBVH. `indirect` is always
+	// forced to `true`.
+	options: Object
+)
 ```
 
 ## LineBVH
@@ -358,10 +390,17 @@ BVH for `THREE.Line` geometries. Like `LineLoopBVH` but excludes the final closi
 segment so the open line is accurately represented.
 
 
+
 ### .constructor
 
 ```js
-constructor( geometry: BufferGeometry, options: Object )
+constructor(
+	geometry: BufferGeometry,
+
+	// Same options as GeometryBVH. `indirect` is always
+	// forced to `true`.
+	options: Object
+)
 ```
 
 ## MeshBVH
@@ -381,11 +420,14 @@ local space, as well. If world space results are needed they must be transformed
 using `object.matrixWorld`.
 
 
+
 ### static .serialize
 
 ```js
 static serialize(
+	// The BVH to serialize.
 	bvh: MeshBVH,
+
 	{
 		// If `true`, the index and BVH root buffers   are cloned so
 		// the serialized data is independent of the live BVH.
@@ -403,12 +445,17 @@ not be modified. If `SharedArrayBuffers` are used then the same BVH memory can b
 multiple BVH in multiple WebWorkers.
 
 
+
 ### static .deserialize
 
 ```js
 static deserialize(
+	// Serialized BVH data.
 	data: SerializedBVH,
+
+	// The geometry the BVH was originally built from.
 	geometry: BufferGeometry,
+
 	{
 		// If `true`, sets `geometry.index` from the   serialized index
 		// buffer (creating one if none exists).
@@ -422,6 +469,7 @@ to generate the original BVH `data` was derived from. The root buffers stored in
 are set directly on the new BVH so the memory is shared.
 
 
+
 ### .resolveTriangleIndex
 
 ```js
@@ -433,10 +481,16 @@ index in the BVH layout and returns the associated triangle index in the geometr
 buffer or position attribute.
 
 
+
 ### .constructor
 
 ```js
-constructor( geometry: BufferGeometry, options: Object )
+constructor(
+	geometry: BufferGeometry,
+
+	// Same options as GeometryBVH.
+	options: Object
+)
 ```
 
 ### .shiftTriangleOffsets
@@ -450,6 +504,7 @@ triangle data has been compacted or shifted in the geometry buffers (e.g. in `Ba
 when geometries are compacted using the 'optimize' function or constructing a 'merged' BVH).
 This function only adjusts the BVH to point to different triangles in the geometry. The
 geometry's index buffer and/or position attributes must be updated separately to match.
+
 
 
 ### .raycastObject3D
@@ -466,6 +521,7 @@ A convenience function for performing a raycast based on a mesh. Results are for
 three.js raycast results in world frame.
 
 
+
 ### .refit
 
 ```js
@@ -476,6 +532,7 @@ Refit the node bounds to the current triangle positions. This is quicker than re
 a new BVH but will not be optimal after significant changes to the vertices. `nodeIndices`
 is a set of node indices (provided by the `shapecast` function) that need to be refit
 including all internal nodes.
+
 
 
 ### .raycast
@@ -502,6 +559,7 @@ returned from this function are relative to the local frame of the MeshBVH. When
 world space to be consistent with three's results.
 
 
+
 ### .raycastFirst
 
 ```js
@@ -518,11 +576,15 @@ all hits. See `raycast` for information on the side and material options as well
 frame of the returned intersections.
 
 
+
 ### .intersectsGeometry
 
 ```js
 intersectsGeometry(
 	otherGeometry: BufferGeometry,
+
+	// Transform of `otherGeometry` into the local space of   this
+	// BVH.
 	geometryToBvh: Matrix4
 ): boolean
 ```
@@ -532,6 +594,7 @@ Returns whether or not the mesh intersects the given geometry.
 The `geometryToBvh` parameter is the transform of the geometry in the BVH's local frame.
 
 Performance improves considerably if the provided geometry also has a `boundsTree`.
+
 
 
 ### .shapecast
@@ -573,12 +636,16 @@ function returns as soon as a triangle has been reported as intersected and retu
 if a triangle has been intersected.
 
 
+
 ### .bvhcast
 
 ```js
 bvhcast(
 	otherBvh: MeshBVH,
+
+	// Transforms `otherBvh` into the local space of this BVH.
 	matrixToLocal: Matrix4,
+
 	{
 		intersectsRanges?: (
 			offset1: number,
@@ -613,15 +680,22 @@ the callbacks.
 The other BVH's triangles are transformed by this matrix before intersection tests.
 
 
+
 ### .intersectsBox
 
 ```js
-intersectsBox( box: Box3, boxToBvh: Matrix4 ): boolean
+intersectsBox(
+	box: Box3,
+
+	// Transform of the box in the local space of this BVH.
+	boxToBvh: Matrix4
+): boolean
 ```
 
 Returns whether or not the mesh intersects the given box.
 
 The `boxToBvh` parameter is the transform of the box in the meshes frame.
+
 
 
 ### .intersectsSphere
@@ -633,15 +707,23 @@ intersectsSphere( sphere: Sphere ): boolean
 Returns whether or not the mesh intersects the given sphere.
 
 
+
 ### .closestPointToGeometry
 
 ```js
 closestPointToGeometry(
 	otherGeometry: BufferGeometry,
+
+	// Transform of `otherGeometry` into the local space of   this
+	// BVH.
 	geometryToBvh: Matrix4,
+
 	target1 = {}: HitPointInfo,
+
 	target2 = {}: HitPointInfo,
+
 	minThreshold = 0: number,
+
 	maxThreshold = Infinity: number
 ): HitPointInfo | null
 ```
@@ -665,6 +747,7 @@ and materialIndex.
 > [!NOTE]
 > This function can be very slow if `geometry` does not have a `geometry.boundsTree`
 > computed.
+
 
 ### .closestPointToPoint
 
@@ -690,11 +773,13 @@ The returned faceIndex can be used with the standalone function `getTriangleHitP
 to obtain more information like UV coordinates, triangle normal and materialIndex.
 
 
+
 ## PointsBVH
 
 _extends [`GeometryBVH`](#geometrybvh)_
 
 BVH for `THREE.Points` geometries. Each BVH primitive represents a single point.
+
 
 
 ### .shapecast
@@ -734,6 +819,7 @@ Performs a spatial query against the BVH. Extends the base `shapecast` with an
 `intersectsPoint` callback that is called once per point primitive in leaf nodes.
 
 
+
 ## SkinnedMeshBVH
 
 _extends [`GeometryBVH`](#geometrybvh)_
@@ -743,10 +829,16 @@ BVH for `SkinnedMesh` objects. Computes primitive bounds using
 of the mesh. Call `refit()` after updating the skeleton to keep bounds accurate.
 
 
+
 ### .constructor
 
 ```js
-constructor( mesh: SkinnedMesh, options: Object )
+constructor(
+	mesh: SkinnedMesh,
+
+	// Same options as GeometryBVH.
+	options: Object
+)
 ```
 
 ### .shapecast
@@ -786,6 +878,7 @@ Performs a spatial query against the BVH. Extends the base `shapecast` with an
 `intersectsTriangle` callback that is called once per triangle primitive in leaf nodes.
 
 
+
 ## ObjectBVH
 
 _extends [`BVH`](#bvh)_
@@ -795,11 +888,15 @@ one Object3D (or one instance of an InstancedMesh/BatchedMesh), enabling
 accelerated raycasting and spatial queries across many objects at once.
 
 
+
 ### .constructor
 
 ```js
 constructor(
+	// Root object or array of objects.
 	root: Object3D | Array<Object3D>,
+
+	// Accepts all standard BVH options plus:
 	{
 		// Use vertex-level bounds instead of cached bounding boxes.
 		precise = false: boolean,
@@ -820,6 +917,7 @@ getObjectFromId( compositeId: number ): Object3D
 Returns the `Object3D` associated with a composite id as provided to `intersectsObject`.
 
 
+
 ### .getInstanceFromId
 
 ```js
@@ -827,6 +925,7 @@ getInstanceFromId( compositeId: number ): number
 ```
 
 Returns the instance index associated with a composite id as provided to `intersectsObject`.
+
 
 
 ### .shapecast
@@ -866,6 +965,7 @@ Performs a spatial query against the BVH. Extends the base `shapecast` with an
 `intersectsObject` callback that is called once per object primitive in leaf nodes.
 
 
+
 ## BVHHelper
 
 _extends `Group`_
@@ -873,6 +973,7 @@ _extends `Group`_
 A `THREE.Group` that visualizes a BVH as wireframe bounding boxes or solid
 face overlays. Attach it as a sibling of the mesh in the scene graph and
 call `update()` whenever the mesh's BVH or world transform changes.
+
 
 
 ### .color
@@ -884,6 +985,7 @@ readonly color: Color
 Shortcut to `edgeMaterial.color`.
 
 
+
 ### .opacity
 
 ```js
@@ -893,11 +995,13 @@ opacity: number
 Opacity applied to both edge and mesh materials.
 
 
+
 ### .depth
 
 ```js
 depth: number
 ```
+
 
 
 ### .mesh
@@ -907,11 +1011,13 @@ mesh: Object3D | null
 ```
 
 
+
 ### .bvh
 
 ```js
 bvh: GeometryBVH | null
 ```
+
 
 
 ### .displayParents
@@ -921,6 +1027,7 @@ displayParents: boolean
 ```
 
 
+
 ### .displayEdges
 
 ```js
@@ -928,11 +1035,23 @@ displayEdges: boolean
 ```
 
 
+
 ### .instanceId
 
 ```js
 instanceId: number
 ```
+
+
+
+### .displayChildBVHs
+
+```js
+displayChildBVHs: boolean
+```
+
+When displaying an `ObjectBVH`, also display the BVHs of the objects it contains.
+
 
 
 ### .edgeMaterial
@@ -944,6 +1063,7 @@ edgeMaterial: LineBasicMaterial
 Material used when rendering in wireframe edge mode.
 
 
+
 ### .meshMaterial
 
 ```js
@@ -953,10 +1073,22 @@ meshMaterial: MeshBasicMaterial
 Material used when rendering in solid face mode.
 
 
+
 ### .constructor
 
 ```js
-constructor( mesh = null: Object3D | GeometryBVH | null, bvh = null: GeometryBVH | number | null, depth = 10: number )
+constructor(
+	// The mesh whose `geometry.boundsTree`   should be displayed,
+	// or a `GeometryBVH` to display directly.
+	mesh = null: Object3D | GeometryBVH | null,
+
+	// The BVH to visualize. When the first   argument is a
+	// `GeometryBVH`, this argument is interpreted as `depth`.
+	bvh = null: GeometryBVH | number | null,
+
+	// Maximum tree depth to display.
+	depth = 10: number
+)
 ```
 
 ### .update
@@ -970,6 +1102,7 @@ be called after changes to the BVH, `depth`, `displayParents`, or
 `displayEdges`.
 
 
+
 ### .dispose
 
 ```js
@@ -979,6 +1112,7 @@ dispose(): void
 Disposes of the materials and geometries used by the helper.
 
 
+
 ## ExtendedTriangle
 
 _extends `Triangle`_
@@ -986,6 +1120,7 @@ _extends `Triangle`_
 An extended version of three.js' Triangle class. A variety of derivative values are cached on
 the object to accelerate the intersection functions. `.needsUpdate` must be set to true when
 modifying the triangle parameters.
+
 
 
 ### .needsUpdate
@@ -999,6 +1134,7 @@ function execution can be updated. Must be set to true after modifying the trian
 `a`, `b`, `c` fields.
 
 
+
 ### .intersectsSphere
 
 ```js
@@ -1006,6 +1142,7 @@ intersectsSphere( sphere: Sphere ): boolean
 ```
 
 Returns whether the triangle intersects the given sphere.
+
 
 
 ### .closestPointToSegment
@@ -1022,6 +1159,7 @@ Returns the distance to the provided line segment. `target1` and `target2` are s
 closest points on the triangle and segment respectively.
 
 
+
 ### .intersectsTriangle
 
 ```js
@@ -1036,6 +1174,7 @@ Returns whether the triangles intersect. `target` is set to the line segment rep
 the intersection.
 
 
+
 ### .distanceToPoint
 
 ```js
@@ -1043,6 +1182,7 @@ distanceToPoint( point: Vector3 ): number
 ```
 
 Returns the distance to the provided point.
+
 
 
 ### .distanceToTriangle
@@ -1058,6 +1198,7 @@ distanceToTriangle(
 Returns the distance to the provided triangle.
 
 
+
 ## VertexAttributeTexture
 
 Float, Uint, and Int VertexAttributeTexture implementations are designed to simplify the
@@ -1066,6 +1207,7 @@ texture and when passing as a uniform to a shader they should be used as a `samp
 `usampler2d`, and `isampler2d` when using the Float, Uint, and Int texture types respectively.
 
 _extends THREE.DataTexture_
+
 
 
 ### .overrideItemSize
@@ -1081,6 +1223,7 @@ length of the BufferAttribute buffer (`count * itemSize % overrideItemSize`).
 Specifically used to pack geometry indices into an RGB texture rather than an Red texture.
 
 
+
 ### .updateFrom
 
 ```js
@@ -1094,11 +1237,13 @@ square. Because these are intended to be sampled as 1D arrays the width of the t
 be taken into account to derive a sampling uv. See `texelFetch1D` in shaderFunctions.
 
 
+
 ## IntVertexAttributeTexture
 
 _extends [`VertexAttributeTexture`](#vertexattributetexture)_
 
 A VertexAttributeTexture that forces the signed integer texture type.
+
 
 
 ## UIntVertexAttributeTexture
@@ -1108,6 +1253,7 @@ _extends [`VertexAttributeTexture`](#vertexattributetexture)_
 A VertexAttributeTexture that forces the unsigned integer texture type.
 
 
+
 ## FloatVertexAttributeTexture
 
 _extends [`VertexAttributeTexture`](#vertexattributetexture)_
@@ -1115,19 +1261,27 @@ _extends [`VertexAttributeTexture`](#vertexattributetexture)_
 A VertexAttributeTexture that forces the float texture type.
 
 
+
 ## GenerateMeshBVHWorker
 
 _extends `WorkerBase`_
 
 Helper class for generating a MeshBVH for a given geometry in asynchronously in a worker. The
-geometry position and index buffer attribute `ArrayBuffers` are transferred to the Worker while
-the BVH is being generated meaning the geometry will be unavailable to use while the BVH is
-being processed unless `SharedArrayBuffers` are used. They will be automatically replaced when
-the MeshBVH is finished generating.
+geometry position and index arrays are copied to the Worker so the geometry can still be read
+while the BVH is being generated, and the reordered index is written back to the geometry's
+original index array when it finishes. If `transferBuffers` is set the array `ArrayBuffers` are
+transferred instead, meaning the geometry will be unavailable to use while the BVH is being
+processed unless `SharedArrayBuffers` are used. They will be automatically replaced when the
+MeshBVH is finished generating.
+
+If the worker module can't be loaded, such as when the library is loaded from a CDN on another
+origin or the worker can't resolve the "three" import, a pre-bundled copy of the worker script
+with three.js included is loaded through a blob url instead.
 
 > [!NOTE]
 > It's best to reuse a single instance of this class to avoid the overhead of instantiating
 > a new Worker.
+
 
 ### .running
 
@@ -1138,21 +1292,38 @@ running: boolean
 Flag indicating whether or not a BVH is already being generated in the worker.
 
 
+
 ### .generate
 
 ```js
 generate(
 	geometry: BufferGeometry,
+
+	// Same options accepted by the `MeshBVH` constructor.
 	{
 		// Callback invoked with a `[0, 1]`   progress value as the BVH
 		// is built.
 		onProgress?: function,
+
+		// If true the position and index   `ArrayBuffers` are
+		// transferred to the worker rather than copied, avoiding the
+		// copy but   leaving the geometry unusable until the build
+		// finishes. Any other attribute stored in the   same
+		// `ArrayBuffer` is detached as well. Ignored with a warning
+		// for an interleaved position   attribute or a `range`.
+		transferBuffers = false: boolean,
 	}
 ): Promise<MeshBVH>
 ```
 
 Generates a `MeshBVH` instance for the given geometry with the given options in a WebWorker.
 Returns a Promise that resolves with the generated `MeshBVH`. Throws if already running.
+By default the geometry can still be read during the build, but its position and index
+arrays must not be modified until the promise resolves.
+
+> [!NOTE]
+> With a `range`, only its triangles and the vertices they span are copied, so separate
+> ranges of one geometry can be built at the same time. The ranges must not overlap.
 
 
 ### .dispose
@@ -1164,12 +1335,14 @@ dispose(): void
 Terminates the worker.
 
 
+
 ## MeshBVHUniformStruct
 
 A shader uniform object corresponding to the `BVH` shader struct defined in shaderStructs. The
 object contains four textures containing information about the BVH and geometry so it can be
 queried in a shader using the bvh intersection functions defined in shaderFunctions. This object
 is intended to be used as a shader uniform and read in the shader as a `BVH` struct.
+
 
 
 ### .updateFrom
@@ -1181,6 +1354,7 @@ updateFrom( bvh: MeshBVH ): void
 Updates the object and associated textures with data from the provided BVH.
 
 
+
 ### .dispose
 
 ```js
@@ -1190,11 +1364,13 @@ dispose(): void
 Dispose of the associated textures.
 
 
+
 ## OrientedBox
 
 An oriented version of three.js' Box3 class. A variety of derivative values are cached on the
 object to accelerate the intersection functions. `.needsUpdate` must be set to true when
 modifying the box parameters.
+
 
 
 ### .min
@@ -1204,11 +1380,13 @@ min: Vector3
 ```
 
 
+
 ### .max
 
 ```js
 max: Vector3
 ```
+
 
 
 ### .matrix
@@ -1220,6 +1398,7 @@ matrix: Matrix4
 Matrix transformation applied to the box.
 
 
+
 ### .needsUpdate
 
 ```js
@@ -1229,6 +1408,7 @@ needsUpdate: boolean
 Indicates that the bounding box fields have changed so cached variables to accelerate
 other function execution can be updated. Must be set to true after modifying the
 oriented box `min`, `max`, `matrix` fields.
+
 
 
 ### .constructor
@@ -1246,6 +1426,7 @@ set( min: Vector3, max: Vector3, matrix: Matrix4 ): void
 Sets the oriented box parameters.
 
 
+
 ### .intersectsBox
 
 ```js
@@ -1253,6 +1434,10 @@ intersectsBox( box: Box3 ): boolean
 ```
 
 Returns true if intersecting with the provided box.
+
+> [!NOTE]
+> This function is designed for speed during BVH traversal rather than precision and may return
+> true for boxes that are close but not intersecting.
 
 
 ### .intersectsTriangle
@@ -1262,6 +1447,7 @@ intersectsTriangle( triangle: Triangle ): boolean
 ```
 
 Returns true if intersecting with the provided triangle.
+
 
 
 ### .closestPointToPoint
@@ -1274,6 +1460,7 @@ Returns the distance to the provided point. Sets `target` to the closest point o
 of the box if provided.
 
 
+
 ### .distanceToPoint
 
 ```js
@@ -1281,6 +1468,7 @@ distanceToPoint( point: Vector3 ): number
 ```
 
 Returns the distance to the provided point.
+
 
 
 ### .distanceToBox
@@ -1298,16 +1486,27 @@ Returns the distance to the provided box. `threshold` is an optional distance to
 if the distance is found to be within it. `target1` and `target2` are set to the points on the
 surface of this box and the `box` argument respectively.
 
+> [!NOTE]
+> This function is designed for speed during BVH traversal rather than precision and may return
+> 0 for boxes that are close but not intersecting.
+
 
 ## ParallelMeshBVHWorker
 
 A drop-in replacement for `GenerateMeshBVHWorker` that distributes BVH construction across
 multiple Web Workers in parallel for faster builds on large geometry. Requires
 `SharedArrayBuffer` support (cross-origin isolated context). Falls back to a single-threaded
-`GenerateMeshBVHWorker` automatically if `SharedArrayBuffer` is unavailable.
+`GenerateMeshBVHWorker` automatically if `SharedArrayBuffer` is unavailable. A parallel build
+shares the position array if it already uses a `SharedArrayBuffer` and copies it otherwise.
+The index is always copied and written back to the original array when the build finishes.
+`transferBuffers` only applies to the fallback.
 
 Exposes the same API as `GenerateMeshBVHWorker`: `generate`, `dispose`, `running`, and
 `maxWorkerCount`.
+
+> [!NOTE]
+> With a `range`, only its triangles and the vertices they span are copied, so separate
+> ranges of one geometry can be built at the same time. The ranges must not overlap.
 
 
 ## StaticGeometryGenerator
@@ -1316,11 +1515,13 @@ A utility class for taking a set of SkinnedMeshes or morph target geometry and b
 a single, static geometry that a BVH can be generated for.
 
 
+
 ### .meshes
 
 ```js
 meshes: Array<Mesh>
 ```
+
 
 
 ### .useGroups
@@ -1332,6 +1533,7 @@ useGroups: boolean
 If true then groups are used to support an array of materials on the mesh.
 
 
+
 ### .applyWorldTransforms
 
 ```js
@@ -1341,6 +1543,7 @@ applyWorldTransforms: boolean
 Whether to transform the vertices of the geometry by the world transforms of each mesh when generating.
 
 
+
 ### .attributes
 
 ```js
@@ -1348,6 +1551,7 @@ attributes: Array<string>
 ```
 
 The set of attributes to copy onto the static geometry.
+
 
 
 ### .constructor
@@ -1368,6 +1572,7 @@ Returns an array of materials for the meshes to be merged. These can be used alo
 generated geometry when creating a mesh: `new Mesh( geometry, generator.getMaterials() )`.
 
 
+
 ### .generate
 
 ```js
@@ -1385,7 +1590,9 @@ geometry is unaffected. Once the geometry is updated the `MeshBVH.refit` functio
 called to update the BVH.
 
 
+
 ## HitPointInfo
+
 
 
 ### .point
@@ -1414,6 +1621,7 @@ Index of the triangle containing the closest point. Can be
   passed to `getTriangleHitPointInfo` to retrieve UV, normal, and material index.
 
 ## HitTriangleInfo
+
 
 
 ### .face
@@ -1445,6 +1653,7 @@ Barycentric coordinates of the hit point within the triangle.
 Plain-object representation of a `MeshBVH` produced by `MeshBVH.serialize` and
 consumed by `MeshBVH.deserialize`. Suitable for transfer across WebWorker boundaries
 or storage, with optional buffer sharing via `SharedArrayBuffer`.
+
 
 
 ### .roots
@@ -1494,6 +1703,7 @@ return only that intersection. This is typically several times faster than searc
 intersections.
 
 
+
 ### computeBoundsTree
 
 ```js
@@ -1509,6 +1719,7 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 ```
 
 
+
 ### disposeBoundsTree
 
 ```js
@@ -1520,6 +1731,7 @@ A BufferGeometry extension function that disposes of the BVH.
 ```js
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 ```
+
 
 
 ### computeBatchedBoundsTree
@@ -1542,6 +1754,7 @@ THREE.BatchedMesh.prototype.computeBoundsTree = computeBatchedBoundsTree;
 ```
 
 
+
 ### disposeBatchedBoundsTree
 
 ```js
@@ -1557,15 +1770,25 @@ THREE.BatchedMesh.prototype.disposeBoundsTree = disposeBatchedBoundsTree;
 ```
 
 
+
 ## Functions
 
 ### getTriangleHitPointInfo
 
 ```js
 getTriangleHitPointInfo(
+	// The point on the triangle surface (in the geometry's local
+	// space).
 	point: Vector3,
+
+	// The geometry containing the triangle.
 	geometry: BufferGeometry,
+
+	// The index of the triangle within the geometry.
 	triangleIndex: number,
+
+	// Optional object to write results into. Reuses existing  
+	// `face`, `uv`, and `barycoord` sub-objects if present.
 	target: HitTriangleInfo
 ): HitTriangleInfo
 ```
@@ -1576,9 +1799,11 @@ Useful for retrieving detailed hit data after a call to `MeshBVH.closestPointToP
 `MeshBVH.closestPointToGeometry`.
 
 
+
 ## Debug Functions
 
 ### BVHExtremes
+
 
 
 #### .nodeCount
@@ -1642,6 +1867,7 @@ depth, leaf primitive count, split axis distribution, and a surface-area
 heuristic score. Returns one entry per root group in the BVH.
 
 
+
 ### estimateMemoryInBytes
 
 ```js
@@ -1650,6 +1876,7 @@ estimateMemoryInBytes( bvh: BVH ): number
 
 Roughly estimates the amount of memory in bytes used by a BVH by walking
 its object graph and summing typed-array byte lengths and primitive sizes.
+
 
 
 ### validateBounds
@@ -1663,6 +1890,7 @@ for leaf nodes, fully contains all of its primitives. Uses `console.assert`
 to log failures and returns `false` if any check fails.
 
 
+
 ### getJSONStructure
 
 ```js
@@ -1673,4 +1901,5 @@ Returns a plain-object tree that mirrors the BVH hierarchy, useful for
 inspecting or serialising the structure for debugging. Each node has a
 `bounds` (`Box3`) and either `{ count, offset }` (leaf) or `{ left, right }`
 (internal) fields.
+
 

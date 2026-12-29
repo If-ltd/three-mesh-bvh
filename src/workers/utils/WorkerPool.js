@@ -46,11 +46,20 @@ export class WorkerPool {
 			worker.onerror = e => {
 
 				worker.isRunning = false;
-				reject( e );
+
+				// a worker that fails to load reports a plain Event, which can't be posted on
+				reject( new Error( e.message || 'Worker failed.' ) );
 
 			};
 
 			worker.onmessage = e => {
+
+				// ignore the load signal
+				if ( e.data.type === 'ready' ) {
+
+					return;
+
+				}
 
 				if ( e.data.type === 'progress' ) {
 
@@ -69,7 +78,15 @@ export class WorkerPool {
 					}
 
 					worker.isRunning = false;
-					resolve( e.data );
+					if ( e.data.error ) {
+
+						reject( e.data.error );
+
+					} else {
+
+						resolve( e.data );
+
+					}
 
 				}
 

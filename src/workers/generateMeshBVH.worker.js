@@ -6,7 +6,8 @@ import { MeshBVH } from '../core/MeshBVH.js';
 
 self.onmessage = ( { data } ) => {
 
-	let prevTime = - 1;
+	// a new worker's clock starts near 0, so start at -Infinity to post the first update
+	let prevTime = - Infinity;
 	function onProgressCallback( progress ) {
 
 		// account for error
@@ -29,11 +30,11 @@ self.onmessage = ( { data } ) => {
 
 	}
 
-	const { index, position, options } = data;
+	const { index, position, normalized, options } = data;
 	try {
 
 		const geometry = new BufferGeometry();
-		geometry.setAttribute( 'position', new BufferAttribute( position, 3, false ) );
+		geometry.setAttribute( 'position', new BufferAttribute( position, 3, normalized ) );
 		if ( index ) {
 
 			geometry.setIndex( new BufferAttribute( index, 1, false ) );
@@ -59,7 +60,7 @@ self.onmessage = ( { data } ) => {
 		}
 
 		const bvh = new MeshBVH( geometry, options );
-		const serialized = MeshBVH.serialize( bvh, { copyIndexBuffer: false } );
+		const serialized = MeshBVH.serialize( bvh, { cloneBuffers: false } );
 		let toTransfer = [ position.buffer, ...serialized.roots ];
 		if ( serialized.index ) {
 
@@ -67,13 +68,13 @@ self.onmessage = ( { data } ) => {
 
 		}
 
-		toTransfer = toTransfer.filter( v => ( typeof SharedArrayBuffer === 'undefined' ) || ! ( v instanceof SharedArrayBuffer ) );
-
 		if ( bvh._indirectBuffer ) {
 
 			toTransfer.push( serialized.indirectBuffer.buffer );
 
 		}
+
+		toTransfer = toTransfer.filter( v => ( typeof SharedArrayBuffer === 'undefined' ) || ! ( v instanceof SharedArrayBuffer ) );
 
 		self.postMessage( {
 
@@ -98,3 +99,6 @@ self.onmessage = ( { data } ) => {
 	}
 
 };
+
+// signal that the script has loaded
+self.postMessage( { type: 'ready' } );

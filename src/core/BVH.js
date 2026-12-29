@@ -7,9 +7,26 @@ import { buildPackedTree } from './build/buildTree.js';
 import { shapecast as shapecastFunc } from './cast/shapecast.js';
 import { bvhcast } from './cast/bvhcast.js';
 import { BVHTraversalHelper } from './BVHTraversalHelper.js';
+import { REVISION } from '../utils/Revision.generated.js';
 
 const _tempBox = /* @__PURE__ */ new Box3();
 const _tempBuffer = /* @__PURE__ */ new Float32Array( 6 );
+
+// mark the page as using three-mesh-bvh, like three.js' "__THREE__". This is set here rather than in the entry
+// file since every BVH class extends this one, while bundlers can skip the entry file due to "sideEffects": false
+if ( typeof window !== 'undefined' ) {
+
+	if ( window.__THREE_MESH_BVH__ ) {
+
+		console.warn( 'three-mesh-bvh: Multiple instances of three-mesh-bvh being imported.' );
+
+	} else {
+
+		window.__THREE_MESH_BVH__ = REVISION;
+
+	}
+
+}
 
 /**
  * @callback BoundsTraverseOrderCallback
@@ -61,6 +78,7 @@ export class BVH {
 	constructor() {
 
 		this._roots = null;
+		this.studioBvh = undefined;
 		this.primitiveBuffer = null;
 		this.primitiveBufferStride = null;
 
@@ -74,16 +92,6 @@ export class BVH {
 			...DEFAULT_OPTIONS,
 			...options,
 		};
-
-		if ( 'maxLeafSize' in options ) {
-
-			console.warn( 'BVH: "maxLeafSize" option has been deprecated. Use "targetLeafSize", instead.' );
-			options = {
-				...options,
-				targetLeafSize: options.maxLeafSize,
-			};
-
-		}
 
 		buildPackedTree( this, options );
 
@@ -183,8 +191,18 @@ export class BVH {
 	 */
 	shiftPrimitiveOffsets( offset ) {
 
-		const indirectBuffer = this._indirectBuffer;
+		let indirectBuffer = this._indirectBuffer;
 		if ( indirectBuffer ) {
+
+			// expand the buffer if the shifted offsets don't fit in 16 bits
+			if ( indirectBuffer.BYTES_PER_ELEMENT === 2 && indirectBuffer.some( value => value + offset >= 2 ** 16 ) ) {
+
+				const BufferConstructor = indirectBuffer.buffer.constructor;
+				indirectBuffer = new Uint32Array( new BufferConstructor( 4 * indirectBuffer.length ) );
+				indirectBuffer.set( this._indirectBuffer );
+				this._indirectBuffer = indirectBuffer;
+
+			}
 
 			// the offsets are embedded in the indirect buffer
 			for ( let i = 0, l = indirectBuffer.length; i < l; i ++ ) {

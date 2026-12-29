@@ -5,6 +5,8 @@ import { BufferGeometry, Vector3, Side, Material, Ray, Sphere, Matrix4, Color,
 } from 'three';
 
 // Contants
+export const REVISION: string;
+
 export enum SplitStrategy {}
 export const CENTER: SplitStrategy;
 export const AVERAGE: SplitStrategy;
@@ -22,15 +24,20 @@ export interface HitPointInfo {
 	faceIndex: number;
 }
 
+export type SplitStrategyCallback = (
+	nodeBounds: Float32Array,
+	centroidBounds: Float32Array,
+	primitiveBounds: Float32Array,
+	offset: number,
+	count: number,
+	boundsOffset: number
+) => { axis: number, pos: number };
+
 export interface BVHOptions {
 	/** Optional host bridge for a captured Rust rendering pipeline. */
 	studioBvh?: unknown;
-	strategy?: SplitStrategy;
+	strategy?: SplitStrategy | SplitStrategyCallback;
 	maxDepth?: number;
-	/** @deprecated Use targetLeafSize instead */
-	maxLeafTris?: number;
-	/** @deprecated Use targetLeafSize instead */
-	maxLeafSize?: number;
 	targetLeafSize?: number;
 	setBoundingBox?: boolean;
 	useSharedArrayBuffer?: boolean;
@@ -39,9 +46,6 @@ export interface BVHOptions {
 	onProgress?: ( progress: number ) => void;
 	range?: { start: number; count: number };
 }
-
-/** @deprecated Use BVHOptions instead */
-export interface MeshBVHOptions extends BVHOptions {} // eslint-disable-line
 
 export interface ComputeBVHOptions extends BVHOptions {
 	type?: typeof GeometryBVH;
@@ -76,14 +80,6 @@ export interface ShapecastCallbacks {
 		nodeIndex: number,
 		box: Box3
 	) => boolean;
-
-	/** @deprecated geometry.boundsTree must be cast to "MeshBVH" in order to use "intersectsTriangle" callback. */
-	intersectsTriangle?: (
-		triangle: ExtendedTriangle,
-		triangleIndex: number,
-		contained: boolean,
-		depth: number
-	) => boolean|void
 }
 
 export interface BVHCastCallbacks {
@@ -231,6 +227,7 @@ export class PointsBVH extends GeometryBVH {
 	shapecast(
 		callbacks: ShapecastCallbacks & {
 			intersectsPoint?: (
+				point: Vector3,
 				pointIndex: number,
 				contained: boolean,
 				depth: number
@@ -245,6 +242,7 @@ export class LineSegmentsBVH extends GeometryBVH {
 	shapecast(
 		callbacks: ShapecastCallbacks & {
 			intersectsLine?: (
+				line: Line3,
 				lineIndex: number,
 				contained: boolean,
 				depth: number
@@ -257,9 +255,14 @@ export class LineSegmentsBVH extends GeometryBVH {
 export class LineLoopBVH extends LineSegmentsBVH {}
 export class LineBVH extends LineLoopBVH {}
 
+export interface ObjectBVHOptions extends BVHOptions {
+	precise?: boolean;
+	includeInstances?: boolean;
+}
+
 export class ObjectBVH extends BVH {
 
-	constructor( root: Array<Object3D> | Object3D, options?: BVHOptions );
+	constructor( root: Array<Object3D> | Object3D, options?: ObjectBVHOptions );
 	getObjectFromId( compositeId: number ): Object3D;
 	getInstanceFromId( compositeId: number ): number;
 	shapecast(
@@ -291,15 +294,16 @@ export class BVHHelper extends Group {
 	opacity: number;
 	depth: number;
 	mesh: Object3D | null;
-	bvh: GeometryBVH | null;
+	bvh: BVH | null;
 	instanceId: number;
 	displayParents: boolean;
 	displayEdges: boolean;
+	displayChildBVHs: boolean;
 	edgeMaterial: LineBasicMaterial;
 	meshMaterial: MeshBasicMaterial;
 
-	constructor( meshOrBVH: Object3D | GeometryBVH, depth?: number );
-	constructor( mesh?: Object3D | null, bvh?: GeometryBVH | null, depth?: number );
+	constructor( meshOrBVH: Object3D | MeshBVH, depth?: number );
+	constructor( mesh?: Object3D | null, bvh?: BVH | null, depth?: number );
 
 	update(): void;
 	dispose(): void;
@@ -307,9 +311,6 @@ export class BVHHelper extends Group {
 	get color(): Color;
 
 }
-
-/** @deprecated Use BVHHelper instead */
-export class MeshBVHHelper extends BVHHelper {}
 
 // THREE.js Extensions
 
@@ -426,11 +427,11 @@ export class ExtendedTriangle extends Triangle {
 
 	needsUpdate : boolean;
 
-	intersectsTriangle( other : Triangle, target? : Line3 ) : boolean;
+	intersectsTriangle( other : Triangle, target? : Line3 | null, suppressLog? : boolean ) : boolean;
 	intersectsSphere( sphere : Sphere ) : boolean;
 	closestPointToSegment( segment : Line3, target1? : Vector3, target2? : Vector3 ) : number;
 	distanceToPoint( point : Vector3 ) : number;
-	distanceToTriangle( tri : Triangle ) : number;
+	distanceToTriangle( tri : Triangle, target1? : Vector3 | null, target2? : Vector3 | null ) : number;
 
 }
 
@@ -441,8 +442,8 @@ export class OrientedBox {
 	matrix : Matrix4;
 	needsUpdate : boolean;
 
-	constructor( min : Vector3, max : Vector3 );
-	set( min : Vector3, max : Vector3, matrix : Matrix4 ) : OrientedBox;
+	constructor( min? : Vector3, max? : Vector3, matrix? : Matrix4 );
+	set( min : Vector3, max : Vector3, matrix : Matrix4 ) : void;
 	intersectsBox( box : Box3 ) : boolean;
 	intersectsTriangle( tri : Triangle ) : boolean;
 	closestPointToPoint( point : Vector3, target? : Vector3 ) : number;

@@ -1,4 +1,3 @@
-import { pipelineWgslTagCode, pipelineWgslTagFn } from '../nodes/WGSLTagFnNode.js';
 /** @import { StructTypeNode } from 'three/webgpu' */
 /** @import { BVHComputeData } from '../BVHComputeData.js' */
 import { wgslTagCode, wgslTagFn } from '../nodes/WGSLTagFnNode.js';
@@ -19,13 +18,16 @@ import { NOT_INTERSECTED, STOP_TRAVERSAL } from '../../core/Constants.js';
  * @param {Function|null} [options.prefixFn] - function node that runs before the bvh traversal - useful for resetting or initializing necessary module variables.
  * @param {Function|null} [options.boundsOrderFn] - function node controlling left/right child traversal order.
  * @param {Function} options.intersectsBoundsFn - function node testing the shape against a BVH node's bounds.
- * @param {Function} options.intersectRangeFn - function node testing a leaf triangle range.
+ * @param {Function} options.intersectRangeFn - function node testing a leaf triangle range, called with the shape,
+ * the range's triangle offset and count, the "indexOffset" and "attributesOffset" of the geometry being traversed
+ * to pass to `fns.getTriangleIndices` and `fns.getVertexPosition`, and the result.
  * Returns `NOT_INTERSECTED` (0), `INTERSECTED` (1), or `STOP_TRAVERSAL` (3, a hit that ends the entire traversal
  * after running `transformResultFn` and `resetShapeFn`). Boolean returns remain supported: false misses and true hits without stopping.
  * @param {Function|null} [options.transformShapeFn] - function node that transforms the shape into object local space.
+ * Returns whether to traverse the object. When returning false the shape and any per-object state must be left
+ * untouched, since `resetShapeFn` is not called for a skipped object.
  * @param {Function|null} [options.transformResultFn] - function node that transforms a hit result back to world space.
  * @param {Function|null} [options.resetShapeFn] - function node called after each BLAS traversal to reset any per-object state set by `transformShapeFn`.
- * @param {boolean} [options.terminateOnHit=false] - Stop at the first accepted leaf hit, after transforming its result and resetting per-object state. Use for occlusion, not nearest-hit queries.
  * @returns {Function} TSL function node for the traversal.
  */
 export function getShapecastFn( bvhData, options ) {
@@ -47,16 +49,15 @@ export function getShapecastFn( bvhData, options ) {
 		transformShapeFn = null,
 		transformResultFn = null,
 		resetShapeFn = null,
-		terminateOnHit = false,
 	} = options;
 
 	// these are proxy nodes, so they can be referenced before the storage buffers exist
-	const { nodes, transforms } = bvhData.storage;
+	const { nodes, objects } = bvhData.storage;
 
 	let prefixSnippet = '';
 	if ( prefixFn ) {
 
-		prefixSnippet = pipelineWgslTagCode(28)`${ prefixFn }();`;
+		prefixSnippet = wgslTagCode/* wgsl */`${ prefixFn }();`;
 
 	}
 
@@ -64,28 +65,28 @@ export function getShapecastFn( bvhData, options ) {
 	let transformResultSnippet = '';
 	if ( transformResultFn ) {
 
-		transformResultSnippet = pipelineWgslTagCode(29)`${ transformResultFn }( result, objectIndex );`;
+		transformResultSnippet = wgslTagCode/* wgsl */`${ transformResultFn }( result, objectIndex );`;
 
 	}
 
 	let transformShapeSnippet = '';
 	if ( transformShapeFn ) {
 
-		transformShapeSnippet = pipelineWgslTagCode(30)`${ transformShapeFn }( &localShape, objectIndex );`;
+		transformShapeSnippet = wgslTagCode/* wgsl */`enterObject = ${ transformShapeFn }( &localShape, objectIndex );`;
 
 	}
 
 	let resetShapeSnippet = '';
 	if ( resetShapeFn ) {
 
-		resetShapeSnippet = pipelineWgslTagCode(31)`${ resetShapeFn }( objectIndex );`;
+		resetShapeSnippet = wgslTagCode/* wgsl */`${ resetShapeFn }( objectIndex );`;
 
 	}
 
 	let leftToRightSnippet = '';
 	if ( boundsOrderFn ) {
 
-		leftToRightSnippet = pipelineWgslTagCode(32)`
+		leftToRightSnippet = wgslTagCode/* wgsl */`
 			let leftToRight = ${ boundsOrderFn }( localShape, splitAxis, node );
 			c1 = select( rightIndex, leftIndex, leftToRight );
 			c2 = select( leftIndex, rightIndex, leftToRight );
@@ -95,26 +96,14 @@ export function getShapecastFn( bvhData, options ) {
 
 	}
 
-	// Occlusion queries only need one accepted blocker. Keep the normal traversal
-	// for nearest-hit queries and when filtering rejects a triangle or object.
-	const terminateSnippet = terminateOnHit ? pipelineWgslTagCode(33)`
-		if ( blasDidHit ) {
-
-			${ transformResultSnippet }
-			${ resetShapeSnippet }
-			return true;
-
-		}
-	` : '';
-
-	const resultPtrSnippet = resultStruct ? pipelineWgslTagCode(34)`result: ptr<function, ${ resultStruct }>` : '';
+	const resultPtrSnippet = resultStruct ? wgslTagCode/* wgsl */`result: ptr<function, ${ resultStruct }>` : '';
 	const resultArg = resultStruct ? 'result' : '';
 
 	// The TLAS and per-cluster BLAS are traversed with a single shared stack and loop. A thread
 	// inside a cluster's BLAS ( using its transformed localShape ) and a thread still in the TLAS
 	// run the same loop body, keeping SIMD lanes converged instead of recursing into a separate
 	// BLAS fn.
-	const tlasFn = pipelineWgslTagFn(35)`
+	const tlasFn = wgslTagFn/* wgsl */`
 		// fn
 		fn ${ name }( shape: ${ shapeStruct }, ${ resultPtrSnippet } ) -> bool {
 
@@ -129,6 +118,8 @@ export function getShapecastFn( bvhData, options ) {
 
 			var blasDidHit: bool = false;
 			var objectIndex: u32 = 0;
+			var indexOffset: u32 = 0;
+			var attributesOffset: u32 = 0;
 			var localShape: ${ shapeStruct } = shape;
 
 			// the stack depth the current cluster's BLAS drains back down to once it is complete
@@ -176,24 +167,34 @@ export function getShapecastFn( bvhData, options ) {
 
 					if ( isTLAS ) {
 
-						// the leaf encodes the placement / transform slot in the low 24 bits of infoX
+						// the leaf encodes the object index in the low 24 bits of infoX
 						// and the cluster subtree's absolute node offset in infoY, which is pushed
 						// directly as the BLAS entry node. Each TLAS leaf references one cluster.
 						objectIndex = infoX & 0x00ffffffu;
 
-						let transform = ${ transforms }[ objectIndex ];
-						if ( transform.visible != 0u ) {
+						let objectRecord = ${ objects }[ objectIndex ];
+						if ( objectRecord.visible != 0u ) {
 
-							tlasReset = pointer;
-							isTLAS = false;
-							blasDidHit = false;
-
-							// Transform shape into object local space
+							// Transform shape into object local space. A hook that returns false leaves
+							// the shape and any per-object state untouched so the TLAS walk continues as is.
+							var enterObject = true;
 							localShape = shape;
 							${ transformShapeSnippet }
 
-							pointer = pointer + 1;
-							stack[ pointer ] = infoY;
+							if ( enterObject ) {
+
+								tlasReset = pointer;
+								isTLAS = false;
+								blasDidHit = false;
+
+								// where the object's geometry starts, passed to the range function
+								indexOffset = objectRecord.indexOffset;
+								attributesOffset = objectRecord.attributesOffset;
+
+								pointer = pointer + 1;
+								stack[ pointer ] = infoY;
+
+							}
 
 						}
 
@@ -202,7 +203,7 @@ export function getShapecastFn( bvhData, options ) {
 						let count = infoX & 0x0000ffffu;
 						let offset = infoY;
 						// Cast bool callbacks to u32 to preserve their existing hit / miss behavior.
-						let rangeResult = u32( ${ intersectRangeFn }( localShape, offset, count, ${ resultArg } ) );
+						let rangeResult = u32( ${ intersectRangeFn }( localShape, offset, count, indexOffset, attributesOffset, ${ resultArg } ) );
 						blasDidHit = rangeResult != ${ NOT_INTERSECTED }u || blasDidHit;
 						if ( rangeResult == ${ STOP_TRAVERSAL }u ) {
 
@@ -211,7 +212,6 @@ export function getShapecastFn( bvhData, options ) {
 							return true;
 
 						}
-						${ terminateSnippet }
 
 					}
 

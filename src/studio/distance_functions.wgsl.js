@@ -1,4 +1,4 @@
-import { pipelineWgsl, pipelineWgslFn } from './nodes/WGSLTagFnNode.js';
+import { pipelineWgsl, pipelineWgslFn } from '../webgpu/nodes/WGSLTagFnNode.js';
 /** @import { BVHComputeData } from './BVHComputeData.js' */
 import { wgslFn, wgsl } from 'three/tsl';
 import { bvhNodeStruct } from './tsl/structs.js';

@@ -1,4 +1,3 @@
-import { pipelineWgslTagFn } from '../nodes/WGSLTagFnNode.js';
 /** @import { BVHComputeData } from '../BVHComputeData.js' */
 import { mat4 } from 'three/tsl';
 import { wgslTagFn } from '../nodes/WGSLTagFnNode.js';
@@ -16,7 +15,8 @@ import { closestPointToTriangle } from '../tsl/fns.js';
 export function getClosestPointToPointFn( bvhData ) {
 
 	// these are proxy nodes, so they can be referenced before the storage buffers exist
-	const { index, attributes, transforms } = bvhData.storage;
+	const { objects } = bvhData.storage;
+	const { getTriangleIndices, getVertexPosition } = bvhData.fns;
 
 	const scratchToWorldMat = mat4().toVar( 'bvh_toWorldMat' );
 
@@ -25,7 +25,7 @@ export function getClosestPointToPointFn( bvhData ) {
 		shapeStruct: 'vec3f',
 		resultStruct: pointQueryResultStruct,
 
-		boundsOrderFn: pipelineWgslTagFn(15)`
+		boundsOrderFn: wgslTagFn/* wgsl */`
 			fn cppBoundsOrder( shape: vec3f, splitAxis: u32, node: ${ bvhNodeStruct } ) -> bool {
 
 				let toWorld = ${ scratchToWorldMat };
@@ -54,7 +54,7 @@ export function getClosestPointToPointFn( bvhData ) {
 			}
 		`,
 
-		intersectsBoundsFn: pipelineWgslTagFn(16)`
+		intersectsBoundsFn: wgslTagFn/* wgsl */`
 			fn cppIntersectsBounds( shape: vec3f, bounds: ${ bvhNodeBoundsStruct }, result: ptr<function, ${ pointQueryResultStruct }> ) -> u32 {
 
 				// return 1u;
@@ -87,8 +87,8 @@ export function getClosestPointToPointFn( bvhData ) {
 			}
 		`,
 
-		intersectRangeFn: pipelineWgslTagFn(17)`
-			fn cppIntersectsRange( shape: vec3f, offset: u32, count: u32, result: ptr<function, ${ pointQueryResultStruct }> ) -> bool {
+		intersectRangeFn: wgslTagFn /* wgsl */`
+			fn cppIntersectsRange( shape: vec3f, offset: u32, count: u32, indexOffset: u32, attributesOffset: u32, result: ptr<function, ${ pointQueryResultStruct }> ) -> bool {
 
 				var didHit = false;
 				let toWorld = ${ scratchToWorldMat };
@@ -96,12 +96,10 @@ export function getClosestPointToPointFn( bvhData ) {
 				for ( var i = offset; i < offset + count; i ++ ) {
 
 					// transform the triangle to world space
-					let i0 = ${ index }[ i * 3u + 0u ];
-					let i1 = ${ index }[ i * 3u + 1u ];
-					let i2 = ${ index }[ i * 3u + 2u ];
-					let a = ( toWorld * vec4f( ${ attributes }[ i0 ].position.xyz, 1.0 ) ).xyz;
-					let b = ( toWorld * vec4f( ${ attributes }[ i1 ].position.xyz, 1.0 ) ).xyz;
-					let c = ( toWorld * vec4f( ${ attributes }[ i2 ].position.xyz, 1.0 ) ).xyz;
+					let indices = ${ getTriangleIndices }( i, indexOffset );
+					let a = ( toWorld * vec4f( ${ getVertexPosition }( indices.x, attributesOffset ), 1.0 ) ).xyz;
+					let b = ( toWorld * vec4f( ${ getVertexPosition }( indices.y, attributesOffset ), 1.0 ) ).xyz;
+					let c = ( toWorld * vec4f( ${ getVertexPosition }( indices.z, attributesOffset ), 1.0 ) ).xyz;
 
 					let barycoord = ${ closestPointToTriangle }( shape, a, b, c );
 					let closestPoint = barycoord.x * a + barycoord.y * b + barycoord.z * c;
@@ -118,7 +116,7 @@ export function getClosestPointToPointFn( bvhData ) {
 						result.distanceSq = distSq;
 						result.faceNormal = normal;
 						result.side = sign( dot( normal, delta ) );
-						result.faceIndices = vec4u( i0, i1, i2, i );
+						result.faceIndices = vec4u( indices, i );
 						result.found = true;
 						didHit = true;
 
@@ -131,7 +129,7 @@ export function getClosestPointToPointFn( bvhData ) {
 			}
 		`,
 
-		resetShapeFn: pipelineWgslTagFn(18)`
+		resetShapeFn: wgslTagFn/* wgsl */`
 				fn cppResetShape( objectIndex: u32 ) -> void {
 
 					// node bounds are transformed by "toWorld" during the bounds tests. Only the
@@ -147,15 +145,16 @@ export function getClosestPointToPointFn( bvhData ) {
 				}
 			`,
 
-		transformShapeFn: pipelineWgslTagFn(19)`
-			fn cppTransformShape( shape: ptr<function, vec3f>, objectIndex: u32 ) -> void {
+		transformShapeFn: wgslTagFn/* wgsl */`
+			fn cppTransformShape( shape: ptr<function, vec3f>, objectIndex: u32 ) -> bool {
 
-				${ scratchToWorldMat } = ${ transforms }[ objectIndex ].matrixWorld;
+				${ scratchToWorldMat } = ${ objects }[ objectIndex ].matrixWorld;
+				return true;
 
 			}
 		`,
 
-		transformResultFn: pipelineWgslTagFn(20)`
+		transformResultFn: wgslTagFn/* wgsl */`
 			fn cppTransformResult( result: ptr<function, ${ pointQueryResultStruct }>, objectIndex: u32 ) -> void {
 
 				result.objectIndex = objectIndex;

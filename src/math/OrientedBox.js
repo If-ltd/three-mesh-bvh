@@ -136,6 +136,8 @@ OrientedBox.prototype.update = ( function () {
  * @function
  * @param {Box3} box
  * @returns {boolean}
+ * @note This function is designed for speed during BVH traversal rather than precision and may return
+ * true for boxes that are close but not intersecting.
  */
 OrientedBox.prototype.intersectsBox = ( function () {
 
@@ -323,6 +325,8 @@ OrientedBox.prototype.distanceToPoint = ( function () {
  * @param {Vector3} [target1]
  * @param {Vector3} [target2]
  * @returns {number}
+ * @note This function is designed for speed during BVH traversal rather than precision and may return
+ * 0 for boxes that are close but not intersecting.
  */
 OrientedBox.prototype.distanceToBox = ( function () {
 
@@ -348,7 +352,8 @@ OrientedBox.prototype.distanceToBox = ( function () {
 
 				box.getCenter( point2 );
 				this.closestPointToPoint( point2, point1 );
-				box.closestPointToPoint( point1, point2 );
+				// Box3 has no "closestPointToPoint" - "clampPoint" returns the closest point in the box
+				box.clampPoint( point1, point2 );
 
 				if ( target1 ) target1.copy( point1 );
 				if ( target2 ) target2.copy( point2 );

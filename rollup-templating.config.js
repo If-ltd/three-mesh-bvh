@@ -1,3 +1,4 @@
+import { readFileSync } from 'fs';
 import * as glob from 'glob';
 import { preprocess } from 'preprocess';
 
@@ -41,18 +42,22 @@ const preprocessPlugin = options => {
 
 };
 
+// the publish build passes "--environment RELEASE", any other build is marked as a dev build
+const { version: packageVersion } = JSON.parse( readFileSync( './package.json', 'utf8' ) );
+const version = process.env.RELEASE ? packageVersion : `${ packageVersion }-dev`;
+
 // Transforms every template.js files into a sibling directory with and without "indirect" flags
 export default glob.sync( './src/**/*.template.js' )
 	.flatMap( input => [ {
 		input,
-		plugins: [ preprocessPlugin( { INDIRECT: true, INDIRECT_STRING: '_indirect' } ) ],
+		plugins: [ preprocessPlugin( { INDIRECT: true, INDIRECT_STRING: '_indirect', VERSION: version } ) ],
 		external: () => true,
 		output: {
 			file: input.replace( /\.template\.js$/, '_indirect.generated.js' ),
 		},
 	}, {
 		input,
-		plugins: [ preprocessPlugin( { INDIRECT: false, INDIRECT_STRING: '' } ) ],
+		plugins: [ preprocessPlugin( { INDIRECT: false, INDIRECT_STRING: '', VERSION: version } ) ],
 		external: () => true,
 		output: {
 			file: input.replace( /\.template\.js$/, '.generated.js' ),

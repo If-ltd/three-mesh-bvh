@@ -7,16 +7,44 @@ import { getRootPrimitiveRanges } from '../core/build/geometryUtils.js';
 import { generateIndirectBuffer } from '../core/GeometryBVH.js';
 
 let isRunning = false;
-let prevTime = - 1;
-const workerPool = new WorkerPool( () => new Worker( new URL( './parallelMeshBVH.worker.js', import.meta.url ), { type: 'module' } ) );
+// a new worker's clock starts near 0, so start at -Infinity to post the first update
+let prevTime = - Infinity;
+const workerPool = new WorkerPool( () => {
 
-self.onmessage = async ( { data } ) => {
+	// the bundled worker spawns copies of its own blob url
+	if ( self.location.protocol === 'blob:' ) {
+
+		return new Worker( self.location.href );
+
+	}
+
+	return new Worker( new URL( './parallelMeshBVH.worker.js', import.meta.url ), { type: 'module' } );
+
+} );
+
+self.onmessage = ( { data } ) => {
 
 	if ( isRunning ) {
 
 		throw new Error( 'Worker is already running a task.' );
 
 	}
+
+	handleMessage( data ).catch( error => {
+
+		// drop the pool so a failed sub worker isn't reused
+		workerPool.setWorkerCount( 0 );
+		self.postMessage( { type: 'result', error, serialized: null, position: null, progress: 1 } );
+
+	} ).finally( () => {
+
+		isRunning = false;
+
+	} );
+
+};
+
+async function handleMessage( data ) {
 
 	const { operation } = data;
 	if ( operation === 'BUILD_BVH' ) {
@@ -29,6 +57,7 @@ self.onmessage = async ( { data } ) => {
 			maxWorkerCount,
 			index,
 			position,
+			normalized,
 			options,
 		} = data;
 
@@ -36,7 +65,7 @@ self.onmessage = async ( { data } ) => {
 		workerPool.setWorkerCount( MathUtils.floorPowerOfTwo( maxWorkerCount ) );
 
 		// generate necessary buffers and objects - based on the "buildTree" implementation
-		const geometry = getGeometry( index, position, options.groups );
+		const geometry = getGeometry( index, position, normalized, options.groups );
 		let proxyBvh = createProxyBVH( geometry, null );
 
 		let indirectBuffer = null;
@@ -57,10 +86,9 @@ self.onmessage = async ( { data } ) => {
 			count: lastRange.offset + lastRange.count - firstRange.offset,
 		};
 
-		// construct the primitive bounds for sorting
-		const primitiveBounds = new Float32Array( 6 * fullRange.count );
+		// construct the primitive bounds for sorting, shared with the workers that fill and sort them
+		const primitiveBounds = new Float32Array( new SharedArrayBuffer( 4 * Math.floor( 6 * fullRange.count ) ) );
 		primitiveBounds.offset = fullRange.offset;
-		proxyBvh.computePrimitiveBounds( fullRange.offset, fullRange.count, primitiveBounds );
 
 		// generate portions of the triangle bounds buffer over multiple frames
 		const boundsPromises = [];
@@ -75,10 +103,11 @@ self.onmessage = async ( { data } ) => {
 				i,
 				{
 					operation: 'BUILD_TRIANGLE_BOUNDS',
-					offset,
+					offset: fullRange.offset + offset,
 					count,
 					index,
 					position,
+					normalized,
 					triangleBounds: primitiveBounds,
 					triangleBoundsOffset: primitiveBounds.offset,
 					indirectBuffer,
@@ -140,6 +169,7 @@ self.onmessage = async ( { data } ) => {
 						indirectBuffer,
 						index,
 						position,
+						normalized,
 						triangleBounds: primitiveBounds,
 						triangleBoundsOffset: primitiveBounds.offset,
 						options: workerOptions,
@@ -186,8 +216,6 @@ self.onmessage = async ( { data } ) => {
 			progress: 1,
 		} );
 
-		isRunning = false;
-
 	} else if ( operation === 'BUILD_SUBTREE' ) {
 
 		const {
@@ -196,12 +224,13 @@ self.onmessage = async ( { data } ) => {
 			indirectBuffer,
 			index,
 			position,
+			normalized,
 			triangleBounds,
 			triangleBoundsOffset,
 			options,
 		} = data;
 
-		const geometry = getGeometry( index, position );
+		const geometry = getGeometry( index, position, normalized );
 		const proxyBvh = createProxyBVH( geometry, indirectBuffer );
 
 		// the subtree is transferred back, so it cannot be a shared buffer
@@ -223,6 +252,7 @@ self.onmessage = async ( { data } ) => {
 		const {
 			index,
 			position,
+			normalized,
 			triangleBounds,
 			triangleBoundsOffset,
 			offset,
@@ -233,7 +263,7 @@ self.onmessage = async ( { data } ) => {
 		// reconstruct the triangle bounds structure before use
 		triangleBounds.offset = triangleBoundsOffset;
 
-		const geometry = getGeometry( index, position );
+		const geometry = getGeometry( index, position, normalized );
 		const proxyBvh = createProxyBVH( geometry, indirectBuffer );
 		proxyBvh.computePrimitiveBounds( offset, count, triangleBounds );
 
@@ -249,7 +279,7 @@ self.onmessage = async ( { data } ) => {
 
 	}
 
-};
+}
 
 // Helper functions and utils
 function getOnProgressDeltaCallback( cb ) {
@@ -285,7 +315,7 @@ function triggerOnProgress( progress ) {
 
 }
 
-function getGeometry( index, position, groups = null ) {
+function getGeometry( index, position, normalized, groups = null ) {
 
 	const geometry = new BufferGeometry();
 	if ( index ) {
@@ -294,7 +324,7 @@ function getGeometry( index, position, groups = null ) {
 
 	}
 
-	geometry.setAttribute( 'position', new BufferAttribute( position, 3 ) );
+	geometry.setAttribute( 'position', new BufferAttribute( position, 3, normalized ) );
 
 	if ( groups ) {
 
@@ -406,3 +436,6 @@ function mergeSubtrees( topTree, leaves, target ) {
 	}
 
 }
+
+// signal that the script has loaded
+self.postMessage( { type: 'ready' } );

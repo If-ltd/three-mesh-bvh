@@ -9,9 +9,10 @@ through upstream lifecycle hooks. A tag of the form
 `v<upstream-version>-moda.<revision>` publishes one npm archive and a manifest
 containing source revision and SHA-256. Studio pins the tagged artifact.
 
-## Studio GPU layout in 0.9.18
+## Studio GPU layout in 0.10.1
 
-The CPU tree retains eight words per node. Each GPU node occupies sixteen
-words with left and right bounds, metadata at words 12 and 13 and padding.
-Keep Studio's Rust encoder, refit, upload offsets and shapecast WGSL in sync.
+The upstream WebGPU entry uses asynchronous updates, object records and packed geometry.
+The Studio entry shares the CPU tree, cluster builder, BVH node packing and shader bindings.
+It keeps separate index, vertex and transform buffers for the Rust shader library and the native worker.
+GPU nodes contain sixteen 32-bit words, with metadata at words 12 and 13.
 Run product-rust-bvh and product-rust-shader-library in Studio before tagging.
